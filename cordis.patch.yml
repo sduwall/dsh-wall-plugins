@@ -1,0 +1,91 @@
+# @sduwall/dsh-wall-notifier Bundle 配置入口
+#
+# 出厂默认 `enabled: false`：未配置接口地址时不注册任何发送能力，
+# 安装本身不会对外发起任何请求。
+#
+# 请在 profile 自己的 cordis.patch.yml（$DSH_HOME/profiles/<profile>/cordis.patch.yml）
+# 里覆盖，不要改本文件——它属于 npm 包，升级会被覆盖。
+#
+# ---------------------------------------------------------------------------
+# 开箱示例：邮件走网易 163 SMTP，消息走飞书群机器人
+# ---------------------------------------------------------------------------
+# 这是当前实现里**验证过**的一组组合。等内网自己的邮件 / 消息接口开发完，
+# 把 mail.mode 与 im.mode 改成 `http`、填上内网地址即可，插件其余部分不用动
+# （真正需要改的只有 src/adapter.js 里的请求体拼装）。
+#
+# 前置准备：
+#
+# 1. 网易 163 邮箱
+#    登录网页版 → 设置 → POP3/SMTP/IMAP → 开启 SMTP 服务 →
+#    生成「客户端授权码」（16 位字母）。
+#    ⚠️ pass 填的是这个授权码，不是邮箱登录密码，填错表现为 535 认证失败。
+#    ⚠️ 发件人必须与认证账号完全一致，否则网易返回 553 拒收。
+#
+# 2. 飞书群机器人
+#    群设置 → 群机器人 → 添加自定义机器人 → 复制 Webhook 地址。
+#    安全设置若选了「加签」，把那串密钥填到 im.webhook.secret；
+#    若选了「自定义关键词」，正文里必须带上关键词，否则飞书直接丢弃。
+#
+# ---------------------------------------------------------------------------
+# 安全提示（部署推荐做法）
+# ---------------------------------------------------------------------------
+# 上面 user / pass / secret 都可以留空，运行时由同名环境变量注入，
+# 这样 cordis.patch.yml 不写入任何密钥，可安全提交 / 同步：
+#   NOTIFIER_MAIL_USER、NOTIFIER_MAIL_PASS、NOTIFIER_FEISHU_SECRET、NOTIFIER_SIGN_SECRET
+# 密钥注入方式任选其一：系统钥匙串、chmod 600 的 .env（source 进 shell）、
+# 或 DSH 自身的 secret 机制。YAML 里写了非空值则优先于环境变量。
+# 详见 README「敏感配置走环境变量」。
+#
+# ---------------------------------------------------------------------------
+# 覆盖示例（patch 会整体替换被命中行的 config，需要写全）
+#
+#   - id: dsh-wall-notifier
+#     config:
+#       enabled: true
+#       mail:
+#         mode: smtp                 # 默认走 SMTP；http 通道可同时配着当备用
+#         smtp:
+#           preset: netease-163      # 自动给出 smtp.163.com:465 (SSL)
+#           user: ''                 # 留空即走环境变量 NOTIFIER_MAIL_USER
+#           pass: ''                 # 16 位授权码；留空即走环境变量 NOTIFIER_MAIL_PASS
+#           from: ''                 # 留空即取 user，避免 553
+#       im:
+#         mode: webhook
+#         webhook:
+#           platform: feishu
+#           url: https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx
+#           secret: ''               # 飞书加签密钥；留空即走环境变量 NOTIFIER_FEISHU_SECRET
+#       policy:
+#         requireApproval: true      # 模型调用前必须人工确认（默认开）
+#         allowExternal: false
+#         allowedDomains: ['163.com', 'example.com']   # 邮件收件人域名白名单
+#         allowedTargets: []
+#       signature:                   # 可选：出站内容签名，默认关闭
+#         enabled: false
+#         secret: ''                 # HMAC 密钥；留空即走环境变量 NOTIFIER_SIGN_SECRET
+#         keyId: default             # 密钥标识，轮换时可并存新旧两把
+#         placement: both            # both | header | body
+#         maxAgeSec: 0               # 校验时的时效窗口；0 = 不校验时间
+#
+# 签名是**签名不是加密**：内容仍明文，它证明来源与完整性，不提供机密性。
+# 开启前先确认接收侧持有同一把密钥并有校验程序，否则只是正文末尾一段噪声。
+# 详见 README「出站内容签名（可选）」。
+#
+# 白名单只约束**目标由 to 决定**的通道（smtp / http）。
+# 群机器人 webhook 的目标由机器人绑定的群固定，模型改不了，
+# 所以对它不做收件人校验，`notify_message` 的 `to` 也可以省略——
+# 上面 `allowedTargets` 留空不影响飞书发送。
+# 把 im.mode 改成 http 之后，校验会自动恢复（那时 `to` 必须命中白名单）。
+#
+# ---------------------------------------------------------------------------
+# 通道说明
+# ---------------------------------------------------------------------------
+# `mode` 只是**默认**通道，同类的另一条可以同时配着当备用：
+# 邮件 http / smtp、消息 http / webhook 两两一组。运行时可用
+# `ctx.notifier.sendMail(req, { via: 'http' })` 之类临时换道，不必改配置重启。
+# 换道是单次行为，不写回配置、不影响默认值。
+- insert:
+    - id: dsh-wall-notifier
+      name: '@sduwall/dsh-wall-notifier'
+      config:
+        enabled: false
