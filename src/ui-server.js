@@ -5,7 +5,7 @@
  * 在 `lib/client.js`（由 dsh 客户端运行时加载，渲染进原生设置面板），本文件只提供
  * 它需要的 JSON 桥，密钥不落浏览器：
  *   - `GET  /api/config`  → 当前配置（经 `redactSecrets` 脱敏，附带 secrets 侧车）
- *   - `PUT  /api/config`  → 合并保存（`merge`），空字符串的密钥字段不入合并，
+ *   - `PUT  /api/config`  → 合并保存（`settings.update`），空字符串的密钥字段不入补丁，
  *                            以免把已有密钥覆盖成空
  *   - `POST /api/test`    → 真正发一封测试信/消息，验证通道通不通
  *   - `GET  /api/verify`  → 跑 `verifyMail` / `verifyMessage` 自检（不发消息）
@@ -21,9 +21,9 @@ const SECRET_KEYS = /^(pass|secret|token)$/i
 
 /**
  * @param {import('@deepseek-ai/cordis').Context['webServer']} webServer
- * @param {{ namespace: string, settings: any, api: any, schema: any }} deps
+ * @param {{ namespace: string, getSettings: () => any, api: any, schema: any }} deps
  */
-export function registerUi(webServer, { namespace, settings, api, schema }) {
+export function registerUi(webServer, { namespace, getSettings, api, schema }) {
   const PREFIX = `/${namespace}` // /dsh-wall-notifier
   const API = `${PREFIX}/api`
   const disposers = []
@@ -36,32 +36,45 @@ export function registerUi(webServer, { namespace, settings, api, schema }) {
     kind: 'exact',
     path: `${API}/config`,
     handler: async (req, res) => {
+      // 每次请求现取：settings 的提供方 fiber 可能晚于 webServer 激活，
+      // 注册时取一次会永久拿到 undefined。
+      const settings = getSettings()
+      if (settings == null) {
+        return sendJson(res, 200, { ok: false, code: 'settings-absent', error: '宿主未启用 settings 服务' })
+      }
       if (req.method === 'GET') {
         const raw = settings.get(namespace) ?? {}
         const { value, secrets } = redactSecrets(schema, raw)
-        return sendJson(res, 200, { config: value, secrets, namespace })
+        return sendJson(res, 200, {
+          ok: true,
+          config: value,
+          secrets,
+          namespace,
+          writable: settings.writable !== false,
+          documentPath: settings.documentPath,
+        })
       }
       if (req.method === 'PUT' || req.method === 'POST') {
         let body
         try {
           body = await readJson(req)
         } catch {
-          return sendJson(res, 400, { error: '请求体不是合法 JSON' })
+          return sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' })
         }
         if (body == null || typeof body !== 'object' || Array.isArray(body)) {
-          return sendJson(res, 400, { error: '配置必须是对象' })
+          return sendJson(res, 400, { ok: false, error: '配置必须是对象' })
         }
         // 剔除空字符串的密钥字段：UI 没收到过明文，空着代表「不改」，不能拿去覆盖
         const patch = stripEmptySecrets(body)
         try {
-          await settings.merge(namespace, patch)
+          await settings.update(namespace, patch)
           const { secrets } = redactSecrets(schema, settings.get(namespace) ?? {})
           return sendJson(res, 200, { ok: true, secrets })
         } catch (error) {
-          return sendJson(res, 400, { error: String(error instanceof Error ? error.message : error) })
+          return sendJson(res, 400, { ok: false, error: String(error instanceof Error ? error.message : error) })
         }
       }
-      return sendJson(res, 405, { error: 'method not allowed' })
+      return sendJson(res, 405, { ok: false, error: 'method not allowed' })
     },
     }),
   )

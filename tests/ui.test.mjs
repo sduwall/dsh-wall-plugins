@@ -22,8 +22,11 @@ function deepMerge(target, patch) {
   return out
 }
 const settings = {
+  writable: true,
+  documentPath: '/tmp/settings.yaml',
   get: (ns) => store[ns] ?? {},
-  merge: async (ns, patch) => {
+  // 真实 SettingsProvider 的写入 API 是 update/replace/mutate，没有 merge
+  update: async (ns, patch) => {
     store[ns] = deepMerge(store[ns] ?? {}, patch)
   },
   describe: async () => Config,
@@ -48,7 +51,7 @@ const webServer = {
     if (kind === 'exact') exact.set(path, handler)
   },
 }
-registerUi(webServer, { namespace: NS, settings, api, schema: Config })
+registerUi(webServer, { namespace: NS, getSettings: () => settings, api, schema: Config })
 
 // ---- 测试夹具 ----
 function capture() {
@@ -95,6 +98,9 @@ const ok = (cond, msg) => {
   const res = await callExact(`/${NS}/api/config`)
   ok(res._s === 200, 'GET /api/config 返回 200')
   const data = json(res)
+  // 前端 lib/client.js 的 reload() 以 r.ok 判定成功，缺了就永远显示「暂时无法读取通知配置」
+  ok(data.ok === true, 'GET /api/config 响应带 ok: true')
+  ok(data.writable === true, 'GET /api/config 响应带 writable')
   const passEntry = data.secrets.find((s) => s.path.join('.') === 'mail.smtp.pass')
   ok(passEntry && passEntry.set === true, 'secrets 侧车标记 mail.smtp.pass 已配置')
   const passVal = data.config?.mail?.smtp?.pass
@@ -108,6 +114,7 @@ const ok = (cond, msg) => {
     body: { mail: { smtp: { pass: '', from: 'bot@163.com' } } },
   })
   ok(res._s === 200, 'PUT /api/config 返回 200')
+  ok(json(res).ok === true, 'PUT /api/config 响应带 ok: true')
   ok(store[NS].mail.smtp.user === 'a@163.com', '深合并保留已有 user')
   ok(store[NS].mail.smtp.pass === 'secret-pass', '空串 pass 未覆盖已有密钥')
   ok(store[NS].mail.smtp.from === 'bot@163.com', 'from 正常写入')
@@ -139,6 +146,27 @@ const ok = (cond, msg) => {
   const res = await callExact(`/${NS}/api/verify`)
   ok(res._s === 200, 'GET /api/verify 返回 200')
   ok(json(res).mail?.ok === true, 'verify 调用了 api.verifyMail')
+}
+
+// 6) settings 晚于 webServer 激活：注册时不可用，之后的请求应自行恢复
+{
+  const late = new Map()
+  const lateServer = {
+    register: ({ kind, path, handler }) => {
+      if (kind === 'exact') late.set(path, handler)
+    },
+  }
+  let provided = null
+  registerUi(lateServer, { namespace: NS, getSettings: () => provided, api, schema: Config })
+
+  const res1 = capture()
+  await late.get(`/${NS}/api/config`)({ method: 'GET', on: () => {} }, res1)
+  ok(json(res1).code === 'settings-absent', 'settings 未激活时返回 settings-absent')
+
+  provided = settings
+  const res2 = capture()
+  await late.get(`/${NS}/api/config`)({ method: 'GET', on: () => {} }, res2)
+  ok(json(res2).ok === true, 'settings 激活后同一路由自行恢复（惰性取）')
 }
 
 console.log(`\nall ui bridge tests passed (${passed} assertions)`)

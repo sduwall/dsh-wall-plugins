@@ -291,7 +291,11 @@ export async function apply(ctx, config) {
     wctx.effect(() =>
       registerUi(wctx.webServer, {
         namespace: SETTINGS_NAMESPACE,
-        settings: ctx.settings,
+        // 惰性取：settings 不在本插件 inject 列表里，直接读 ctx.settings 会被 cordis
+        // 拒绝（cannot get property "settings" without inject）；而 ctx.get 是 strict 的，
+        // 只在提供方 fiber 已激活时才返回值——注册时取一次会永久拿到 undefined
+        // （settings 常晚于 webServer 激活），所以传函数进去按请求现取。
+        getSettings: () => ctx.get('settings'),
         api,
         schema: Config,
       }),
