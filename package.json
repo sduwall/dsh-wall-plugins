@@ -8,10 +8,12 @@
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "lib",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -25,6 +27,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ],
+      "platform": "web"
     }
   },
   "dependencies": {
@@ -36,6 +45,7 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
     "@deepseek-ai/cordis-plugin-loader": "^1.0.2",
+    "@deepseek-ai/dsh-host-webserver": "^0.1.0-rc.6",
     "@deepseek-ai/dsh-settings": "^0.1.0-rc.6",
     "@deepseek-ai/dsh-tools": "^0.1.0-rc.6"
   },
@@ -47,11 +57,12 @@
     "@deepseek-ai/dsh-tools": "^0.1.0-rc.6"
   },
   "scripts": {
-    "test": "node tests/adapter.test.mjs && node tests/signature.test.mjs && node tests/plugin.test.mjs",
+    "test": "node tests/adapter.test.mjs && node tests/signature.test.mjs && node tests/plugin.test.mjs && node tests/ui.test.mjs",
     "test:adapter": "node tests/adapter.test.mjs",
     "test:signature": "node tests/signature.test.mjs",
     "test:plugin": "node tests/plugin.test.mjs",
-    "check": "node --check src/index.js && node --check src/adapter.js && node --check src/policy.js && node --check src/signature.js && node --check src/tools.js && node --check tests/plugin.test.mjs && node --check tests/adapter.test.mjs && node --check tests/signature.test.mjs",
+    "test:ui": "node tests/ui.test.mjs",
+    "check": "node --check src/index.js && node --check src/adapter.js && node --check src/policy.js && node --check src/signature.js && node --check src/tools.js && node --check src/ui-server.js && node --check tests/plugin.test.mjs && node --check tests/adapter.test.mjs && node --check tests/signature.test.mjs && node --check tests/ui.test.mjs",
     "debug:feishu": "node scripts/feishu-sign-debug.mjs"
   }
 }

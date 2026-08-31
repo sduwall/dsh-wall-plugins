@@ -241,6 +241,49 @@ ctx.dshWallNotifier.channels
 //     im:   { default: 'webhook', available: ['http','webhook'] } }
 ```
 
+## 设置面板（进 dsh 原生设置，无需单独后台）
+
+本插件的配置界面**直接出现在 dsh 的设置面板里**，不需要单独起一个后台服务。实现分两层：
+
+1. **数据层** —— `src/index.js` 调 `installSettingsSection` 把配置 Schema 注册进 dsh 的 `settings` 服务，使配置可经 settings 读写并热更新。
+2. **UI 层（关键）** —— `lib/client.js` 是一个浏览器端 bundle（经 `package.json` 的
+   `dsh.client` 声明由宿主加载）。它用 `ctx.slots.inject('settings.section', ...)` 往 dsh
+   设置面板注册一节「**通知 (Wall Notifier)**」，组件内通过桥 `/dsh-wall-notifier/api/*`
+   读写配置、运行自检、发送测试。
+
+宿主加载本插件后，设置里即出现该节；保存即热更新，无需重启 DSH。**这正是一个 DSH 插件的
+标准用法**——参考插件 `dsh-wall-mcp-manager` 用的就是同一套机制（`lib/client.js` +
+`package.json` 的 `dsh.client.inject`）。
+
+> 预设说明：因为 DSH 官方 settings RPC 对第三方命名空间有 `WEB_SETTINGS_NAMESPACES`
+> 硬编码白名单（会拒绝 `dsh-wall-notifier`），UI 层不走官方 RPC，而是走本插件自建的桥
+> （`src/ui-server.js` 注册在宿主的 `webServer` 上）。因此面板能读写的前提是**宿主启用了
+> `webServer`**——而 dsh 客户端设置 UI 本身就依赖 `webServer`，二者一致。
+
+### 面板覆盖的配置项
+
+- **邮件通道**：`http`（自建网关）/ `smtp`（163/QQ/Gmail 预设 + 自定义），按模式显隐字段；可配默认发件人 `from`、默认收件人。
+- **消息通道**：`http`（自建网关）/ `webhook`（群机器人）——飞书 / 企业微信 / 钉钉，可配平台、Webhook 地址、加签密钥 `secret`；可配默认收件人。
+- **发送策略**：收件人 / 域名白名单、是否放行白名单外收件人、模型调用是否需人工确认。
+- **出站签名**（可选）：HMAC 密钥。
+- 工具栏：保存配置、运行自检、发送测试。
+
+### 后端桥接口（均走 `ctx.settings`，密钥不落浏览器）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET  | `/dsh-wall-notifier/api/config` | 读取当前配置（经 `redactSecrets` 脱敏） |
+| PUT  | `/dsh-wall-notifier/api/config` | 合并保存（空串密钥不入合并，避免覆盖已有值） |
+| POST | `/dsh-wall-notifier/api/test`   | 发一封测试信 / 消息 |
+| GET  | `/dsh-wall-notifier/api/verify` | 通道自检（不发消息） |
+
+### 真机宿主验证
+
+宿主确已启用 `webServer`（dsh 客户端设置 UI 本身依赖它）时，启动 dsh 后直接打开
+**设置 → 通知 (Wall Notifier)** 即可看到本插件配置节。端口情况可在宿主配置里查
+（`dsh --profile <profile> --dump-config` 找 `webServer` 段）。通道通不通也可脱离界面
+先跑 `node scripts/live-check.mjs` 验一遍真实凭据。
+
 ## 其他插件怎么用
 
 ```js
@@ -409,12 +452,21 @@ dsh plugin --profile <profile> add ./dsh-wall-notifier
 
 ## 关于设置界面
 
-本插件目前**没有**浏览器设置界面：配置通过 `settings.yaml` 或组合层 patch 修改。
-接入 `installSettingsSection` 后配置已支持热更新（改完立即重建适配器）。
+配置面板**直接进 dsh 原生设置**（见上方「[设置面板](#设置面板进-dsh-原生设置无需单独后台)」一节），
+宿主加载插件后设置里出现「通知 (Wall Notifier)」一节，保存即热更新。它由两层协作实现：
 
-需要界面的话，参照 `dsh-wall-mcp-manager` 的做法：加 `lib/client.js` + `package.json`
-的 `dsh.client` 声明，并自建回环配置桥——官方 `/api` 的 settings 通道有
-`WEB_SETTINGS_NAMESPACES` 硬编码白名单，第三方命名空间一律被拒。
+1. **数据层 `installSettingsSection`** —— 把配置 Schema 注册进 dsh 的 `settings` 服务，提供
+   读写与热更新能力（改完立即重建适配器）。
+2. **UI 层 `lib/client.js`** —— 浏览器端 bundle，经 `package.json` 的 `dsh.client` 声明由宿主
+   加载，用 `ctx.slots.inject('settings.section', ...)` 把表单注册进设置面板；表单通过桥
+   `/dsh-wall-notifier/api/*` 与后端通信（桥由 `src/ui-server.js` 注册在宿主 `webServer` 上）。
+
+> 之所以需要自建桥而非官方 settings RPC：DSH 官方的 `WEB_SETTINGS_NAMESPACES` 白名单硬编码，
+> 第三方插件命名空间会被拒。所以面板可用前提是**宿主启用 `webServer`**（而 dsh 客户端设置 UI
+> 本身依赖 `webServer`，二者一致）。
+
+若宿主未启用 `webServer`，原生设置面板里的本节无法读写（但配置仍可经 `settings.yaml`
+或组合层 patch 修改）。
 
 ## 目录结构
 
@@ -423,24 +475,29 @@ dsh-wall-notifier/
 ├── package.json           # Bundle 声明（dsh.bundle.patch）
 ├── cordis.patch.yml       # 插件条目与默认配置（出厂 enabled: false）
 ├── src/
-│   ├── index.js           # 插件入口：Config Schema + provide 服务 + 注册工具 + 审批钩子
+│   ├── index.js           # 插件入口：Config Schema + provide 服务 + 注册工具 + 审批钩子 + 可选 Web UI
 │   ├── adapter.js         # 适配层：统一请求 → 内网接口（唯一需要改造的文件）
 │   ├── signature.js       # 出站内容签名（可选）：HMAC 签名与校验
 │   ├── policy.js          # 收件人白名单校验
-│   └── tools.js           # defineTool：notify_email / notify_message
+│   ├── tools.js           # defineTool：notify_email / notify_message
+│   └── ui-server.js       # 可选 Web 配置后端（桥）：/api/config|test|verify
+├── lib/
+│   └── client.js          # 浏览器端 bundle：注册进 dsh 设置面板的「通知」一节（dsh.client）
 ├── scripts/
 │   └── live-check.mjs     # 真机自检：用真实凭据验证 163 / 飞书 / 签名，可 dry-run
 └── tests/
     ├── adapter.test.mjs   # 适配层：各形态对三种格式的处理（打桩 fetch，不触网）
     ├── signature.test.mjs # 签名：算得出、验得过、篡改/换密钥/过期一律验不过
-    └── plugin.test.mjs    # 插件层：真实 Cordis 上下文里跑通 Schema/服务/工具/闸门
+    ├── plugin.test.mjs    # 插件层：真实 Cordis 上下文里跑通 Schema/服务/工具/闸门
+    └── ui.test.mjs        # Web 后端桥：路由 / 脱敏 / 深合并 / 测试 / 自检
 ```
 
 ```bash
-npm test                  # 31 项：适配层 11 + 签名 10 + 插件层 10（不触网、不需真实凭据）
+npm test                  # 适配层 + 签名 + 插件层 + UI 全部通过（不触网、不需真实凭据）
 npm run test:adapter      # 只跑适配层
 npm run test:signature    # 只跑签名
 npm run test:plugin       # 只跑插件层
+npm run test:ui           # 只跑 Web 后端桥（22 断言）
 npm run check             # 源文件与测试的语法检查
 node scripts/live-check.mjs          # 真机自检，不发任何内容
 node scripts/live-check.mjs --send   # 真发一封邮件 + 一条群消息

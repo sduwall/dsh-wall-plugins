@@ -20,6 +20,7 @@ import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-sett
 import { createAdapters } from './adapter.js'
 import { verifyContent, verifyDelivered } from './signature.js'
 import { defineNotifierTools } from './tools.js'
+import { registerUi } from './ui-server.js'
 
 export const name = 'dsh-wall-notifier'
 
@@ -85,6 +86,8 @@ const Config = Schema.object({
       pass: Secret(),
       from: Schema.string().default(''),
     }),
+    /** 默认收件人：调用方未显式传 `to` 时回落到此处（界面里可配） */
+    defaultRecipients: Schema.array(String).default([]),
   }).default({}),
   im: Schema.object({
     mode: Schema.union(['http', 'webhook']).default('http'),
@@ -94,6 +97,8 @@ const Config = Schema.object({
       url: Schema.string().default(''),
       secret: Secret(),
     }),
+    /** 默认收件人：调用方未显式传 `to` 时回落到此处（界面里可配） */
+    defaultRecipients: Schema.array(String).default([]),
   }).default({}),
   signature: Signature,
   policy: Schema.object({
@@ -211,9 +216,15 @@ export async function apply(ctx, config) {
     // 一律 `async`：未启用时 `current()` 是**同步**抛出的，不包一层 async
     // 的话 `ctx.dshWallNotifier.sendMail(...).catch(...)` 会在 .catch 之前就炸掉。
     // Cordis 服务的调用方默认这些方法返回 promise。
-    sendMail: async (req, options) => current().mail.send(req, options),
+    sendMail: async (req, options) => {
+      const to = toOrDefault(req.to, source().mail.defaultRecipients)
+      return current().mail.send({ ...req, to }, options)
+    },
     /** 发消息，`via` 可选 `http` / `webhook`，语义同上 */
-    sendMessage: async (req, options) => current().im.send(req, options),
+    sendMessage: async (req, options) => {
+      const to = toOrDefault(req.to, source().im.defaultRecipients)
+      return current().im.send({ ...req, to }, options)
+    },
     /** 供调用方在发送前自查，避免发出去才被拒 */
     get policy() {
       return source().policy ?? {}
@@ -273,6 +284,20 @@ export async function apply(ctx, config) {
     ctx.effect(() => ctx.tools.register(tool))
   }
 
+  // Web 配置界面（可选）：webServer 就绪后再挂桥路由；headless / CLI 不挂也不影响发送能力。
+  // 注意用 ctx.inject 等 webServer 真正可用，而非 ctx.get 在 apply 时取——后者在插件
+  // 激活早于 webServer 时拿到 undefined，导致路由永不注册（GUI 在但 /api 404）。
+  ctx.inject(['webServer'], (wctx) => {
+    wctx.effect(() =>
+      registerUi(wctx.webServer, {
+        namespace: SETTINGS_NAMESPACE,
+        settings: ctx.settings,
+        api,
+        schema: Config,
+      }),
+    )
+  })
+
   /**
    * 审批闸门：模型调用发送类工具时必须经人确认。
    *
@@ -316,4 +341,14 @@ export async function apply(ctx, config) {
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 收件人回落：调用方没传 `to` 时，用配置里的默认收件人。
+ * `to` 为 undefined / 空数组 / 空字符串都算「没传」，避免发空信。
+ */
+function toOrDefault(to, fallback) {
+  if (Array.isArray(to) && to.length > 0) return to
+  if (typeof to === 'string' && to.trim() !== '') return [to]
+  return Array.isArray(fallback) && fallback.length > 0 ? fallback : []
 }
