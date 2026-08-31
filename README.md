@@ -2,7 +2,7 @@
 
 DSH 插件：把内网的**邮件**与**消息发送**接口包装成一种能力，同时以两种形态暴露：
 
-- **Cordis 服务** `ctx.notifier` —— 供其他插件调用；
+- **Cordis 服务** `ctx.dshWallNotifier` —— 供其他插件调用；
 - **工具** `notify_email` / `notify_message` —— 供大模型调用。
 
 ## 为什么不用现成的 MCP server
@@ -216,9 +216,9 @@ dsh-wall-notifier:
 好处是换通道不必改配置重启——两套都配着，默认走 `mode` 那条，发送时临时换道：
 
 ```js
-await ctx.notifier.sendMail({ to: [...], subject: 'x', body: 'y' })             // 走默认通道
-await ctx.notifier.sendMail({ to: [...], body: 'y' }, { via: 'smtp' })          // 本次走 SMTP
-await ctx.notifier.sendMessage({ to: [...], body: 'y' }, { via: 'webhook' })    // 本次走群机器人
+await ctx.dshWallNotifier.sendMail({ to: [...], subject: 'x', body: 'y' })             // 走默认通道
+await ctx.dshWallNotifier.sendMail({ to: [...], body: 'y' }, { via: 'smtp' })          // 本次走 SMTP
+await ctx.dshWallNotifier.sendMessage({ to: [...], body: 'y' }, { via: 'webhook' })    // 本次走群机器人
 ```
 
 换道是**单次**行为，不会改写默认通道。传了不存在的通道会明确报错并列出可用通道。
@@ -236,7 +236,7 @@ await ctx.notifier.sendMessage({ to: [...], body: 'y' }, { via: 'webhook' })    
 查询当前通道：
 
 ```js
-ctx.notifier.channels
+ctx.dshWallNotifier.channels
 // → { mail: { default: 'http', available: ['http','smtp'] },
 //     im:   { default: 'webhook', available: ['http','webhook'] } }
 ```
@@ -244,14 +244,14 @@ ctx.notifier.channels
 ## 其他插件怎么用
 
 ```js
-export const inject = ['notifier']
+export const inject = ['dshWallNotifier']
 
 export function apply(ctx) {
   // 可选：先自查策略，避免发出去才被拒
-  const verdict = checkRecipients(['someone@example.com'], ctx.notifier.policy)
+  const verdict = checkRecipients(['someone@example.com'], ctx.dshWallNotifier.policy)
   if (!verdict.ok) return
 
-  await ctx.notifier.sendMail({
+  await ctx.dshWallNotifier.sendMail({
     to: ['someone@example.com'],
     subject: '构建完成',
     body: '流水线 #123 已通过',
@@ -349,7 +349,7 @@ const verdict = await verifyDelivered(
 插件里也暴露了同一个能力，`enabled: false` 的只收不发部署同样可用：
 
 ```js
-await ctx.notifier.verifySignature({ to, subject, body })
+await ctx.dshWallNotifier.verifySignature({ to, subject, body })
 ```
 
 `maxAgeSec` 设了才校验时间，用于防重放：一封签名有效的旧信被重新投递时会被拒。

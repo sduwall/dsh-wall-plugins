@@ -3,8 +3,8 @@
  *
  * 同时以两种形态暴露同一份能力：
  *
- * 1. **Cordis 服务** `ctx.notifier` —— 供其他插件调用
- *    （`export const inject = ['notifier']` 后使用 `ctx.notifier.sendMail(...)`）；
+ * 1. **Cordis 服务** `ctx.dshWallNotifier` —— 供其他插件调用
+ *    （`export const inject = ['dshWallNotifier']` 后使用 `ctx.dshWallNotifier.sendMail(...)`）；
  * 2. **工具** `notify_email` / `notify_message` —— 供大模型调用。
  *
  * 为什么必须两种都做：MCP server（哪怕是现成的开源实现）只能满足第 2 条，
@@ -198,7 +198,7 @@ export async function apply(ctx, config) {
    * 对外服务 API。
    *
    * 方法里间接取 `adapters` 而不是闭包捕获实例，这样配置热更新后
-   * 已注入 `notifier` 的插件无需改动即可用上新适配器。
+   * 已注入 `dshWallNotifier` 的插件无需改动即可用上新适配器。
    */
   const api = {
     /**
@@ -209,7 +209,7 @@ export async function apply(ctx, config) {
      *   这里临时换道不需要改配置、不需要重启。
      */
     // 一律 `async`：未启用时 `current()` 是**同步**抛出的，不包一层 async
-    // 的话 `ctx.notifier.sendMail(...).catch(...)` 会在 .catch 之前就炸掉。
+    // 的话 `ctx.dshWallNotifier.sendMail(...).catch(...)` 会在 .catch 之前就炸掉。
     // Cordis 服务的调用方默认这些方法返回 promise。
     sendMail: async (req, options) => current().mail.send(req, options),
     /** 发消息，`via` 可选 `http` / `webhook`，语义同上 */
@@ -258,8 +258,8 @@ export async function apply(ctx, config) {
     },
   }
 
-  // 服务层：其他插件 inject: ['notifier'] 后即可调用
-  ctx.effect(() => ctx.provide('notifier', api))
+  // 服务层：其他插件 inject: ['dshWallNotifier'] 后即可调用
+  ctx.effect(() => ctx.provide('dshWallNotifier', api))
 
   // 工具层：注册给大模型。定义只读 api，配置变化无需重注册
   for (const tool of defineNotifierTools({

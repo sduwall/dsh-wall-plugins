@@ -82,7 +82,7 @@
 # ---------------------------------------------------------------------------
 # `mode` 只是**默认**通道，同类的另一条可以同时配着当备用：
 # 邮件 http / smtp、消息 http / webhook 两两一组。运行时可用
-# `ctx.notifier.sendMail(req, { via: 'http' })` 之类临时换道，不必改配置重启。
+# `ctx.dshWallNotifier.sendMail(req, { via: 'http' })` 之类临时换道，不必改配置重启。
 # 换道是单次行为，不写回配置、不影响默认值。
 - insert:
     - id: dsh-wall-notifier

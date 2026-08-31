@@ -105,8 +105,8 @@ async function testSchemaAcceptsDocumentedConfig() {
 
 async function testServiceProvided() {
   const { ctx } = await boot(CONFIG_163_FEISHU)
-  const api = ctx.notifier
-  assert.ok(api !== undefined, 'ctx.notifier 必须可用，否则其他插件 inject 会失败')
+  const api = ctx.dshWallNotifier
+  assert.ok(api !== undefined, 'ctx.dshWallNotifier 必须可用，否则其他插件 inject 会失败')
   for (const method of ['sendMail', 'sendMessage', 'verifyMail', 'verifyMessage']) {
     assert.equal(typeof api[method], 'function', `缺少 ${method}`)
   }
@@ -237,7 +237,7 @@ async function testDisabledYieldsCleanFailure() {
   assert.equal(result.ok, false)
   assert.match(result.detail, /未启用/, `应说明未启用，实际：${result.detail}`)
 
-  await assert.rejects(() => ctx.notifier.sendMail({ to: ['a@163.com'], body: 'x' }), /未启用/)
+  await assert.rejects(() => ctx.dshWallNotifier.sendMail({ to: ['a@163.com'], body: 'x' }), /未启用/)
   console.log('ok  未启用时给出可读失败，而非抛异常')
 }
 
@@ -248,7 +248,7 @@ async function testSettingsHotReload() {
   const email = registered.find((tool) => tool.name === 'notify_email')
 
   // 服务里的方法每次现取适配器，配置热更新后无需重新 inject
-  assert.equal(ctx.notifier.channels.mail.default, 'http')
+  assert.equal(ctx.dshWallNotifier.channels.mail.default, 'http')
   const result = await email.execute({ to: 'a@163.com', subject: 'x', body: 'y' }, {})
   assert.equal(result.ok, true, result.detail)
   assert.equal(calls.at(-1).url, 'https://intranet/a', '应打到 settings 里的地址')
@@ -292,10 +292,10 @@ async function testVerifySignatureApi() {
   const signature = await signContent(content, sig)
   const delivered = appendSignatureBlock(content.body, signature, 'text')
 
-  const ok = await ctx.notifier.verifySignature({ ...content, body: delivered })
+  const ok = await ctx.dshWallNotifier.verifySignature({ ...content, body: delivered })
   assert.equal(ok.ok, true, `服务 API 验签应通过：${ok.reason}`)
 
-  const bad = await ctx.notifier.verifySignature({
+  const bad = await ctx.dshWallNotifier.verifySignature({
     ...content,
     body: delivered.replace('正文', '被改过的正文'),
   })
@@ -303,12 +303,12 @@ async function testVerifySignatureApi() {
 
   // 只收不发的部署（enabled=false）也要能验：校验与「本插件是否发信」无关
   const passive = await boot({ ...CONFIG_HTTP, enabled: false, signature: sig })
-  const passiveVerdict = await passive.ctx.notifier.verifySignature({ ...content, body: delivered })
+  const passiveVerdict = await passive.ctx.dshWallNotifier.verifySignature({ ...content, body: delivered })
   assert.equal(passiveVerdict.ok, true, '未启用发送时也应能验签')
 
   // 没启用签名就别给出「验过了」的错觉
   const off = await boot(CONFIG_HTTP)
-  const offVerdict = await off.ctx.notifier.verifySignature({ ...content, body: delivered })
+  const offVerdict = await off.ctx.dshWallNotifier.verifySignature({ ...content, body: delivered })
   assert.equal(offVerdict.ok, false, '未启用签名时不应验过')
   console.log('ok  服务 API 可验签；未启用发送时也能验；未启用签名时不会误判通过')
 }
