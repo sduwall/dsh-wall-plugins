@@ -131,6 +131,19 @@ async function testSmtpPreset() {
   })
   assert.equal(overridden.endpoint, 'smtp.corp.com:25', '显式配置应覆盖预设，且不误加 SSL 标记')
 
+  // 465 + secure:false 是自相矛盾的组合：明文连隐式 TLS 端口，服务端握手前就断连，
+  // nodemailer 只会报「Unexpected socket close」，必须在解析阶段挡住并说清原因。
+  assert.throws(
+    () => resolveSmtpOptions({ preset: 'netease-163', user: 'me@163.com', secure: false }),
+    /465 是隐式 TLS 端口/,
+    '465 端口配 secure:false 应立刻报错',
+  )
+  // 但换成 587 明文握手是合法组合，不能被上面的保护误伤
+  const starttls = resolveSmtpOptions({
+    preset: 'netease-163', port: 587, secure: false, user: 'me@163.com',
+  })
+  assert.equal(starttls.endpoint, 'smtp.163.com:587', '587 + secure:false 是合法的 STARTTLS 组合')
+
   // 网易会拒收发件人与认证账号不一致的信（553），这里就该挡住，别等 SMTP 报错
   assert.throws(
     () => resolveSmtpOptions({ preset: 'netease-163', user: 'me@163.com', from: 'other@163.com' }),

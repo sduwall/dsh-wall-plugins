@@ -338,6 +338,17 @@ function enhanceSmtpError(error, opts = {}) {
   if (/535/.test(raw)) {
     return new Error(`${raw}\n  → 网易返回 535（认证失败）：授权码错误或已失效，去邮箱重新生成 16 位客户端授权码。`)
   }
+  // 握手阶段就断连：几乎都是「端口与 secure 不匹配」——用明文连 465（隐式 TLS）
+  // 时服务端不回任何 SMTP 码，直接关连接，nodemailer 只能报 socket 关闭。
+  if (/unexpected socket close|ESOCKET|EPROTO|wrong version number/i.test(raw)) {
+    return new Error(
+      `${raw}\n` +
+        `  → 连接在 SMTP 握手前就被关闭（当前 ${opts.endpoint ?? '未知端点'}）。通常是端口与加密方式不匹配：\n` +
+        `    · 465 端口是隐式 TLS，必须 secure = true（面板「加密方式」选 auto 或 on）；\n` +
+        `    · 587 / 25 端口用 STARTTLS，必须 secure = false（选 off）；\n` +
+        `    也可能是本机网络 / 防火墙 / 代理拦截了出站 SMTP，可先 telnet 该端口确认。`,
+    )
+  }
   return error instanceof Error ? error : new Error(raw)
 }
 
@@ -353,6 +364,15 @@ export function resolveSmtpOptions(options = {}) {
   const host = str(options.host) ?? preset.host
   const port = Number(options.port ?? preset.port ?? 465)
   const secure = options.secure ?? preset.secure ?? true
+  // 465 是隐式 TLS 端口：明文连上去，服务端在握手前直接关连接，nodemailer 只报
+  // 「Unexpected socket close」，看不出是配置错。在构造阶段就说清楚。
+  if (port === 465 && secure === false) {
+    throw new Error(
+      '端口 465 是隐式 TLS 端口，必须 secure = true：' +
+        '把 mail.smtp.secure 改成 true（或删除该项回落预设），' +
+        '若确实要用 STARTTLS 明文握手请把 port 改成 587',
+    )
+  }
   const user = str(options.user)
   const pass = str(options.pass)
   const from = str(options.from)

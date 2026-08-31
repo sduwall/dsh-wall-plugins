@@ -162,6 +162,11 @@ dsh-wall-notifier:
 凭据永远自己填。它还有两个附加作用：标出哪些服务商要求「发件人必须与认证账号
 一致」（构造阶段就挡住，而不是等 553），以及给出去哪儿取授权码的提示。
 
+`port` 与 `secure` 必须匹配：**465 是隐式 TLS，要 `secure: true`；587 / 25 走
+STARTTLS，要 `secure: false`**。配成 465 + `secure: false` 时服务端会在 SMTP 握手前
+直接断开，只能看到 `Unexpected socket close`——所以这个组合在解析阶段就会被拒绝。
+不确定就把两项都留空（Web 面板里「加密方式」选 `auto`），回落预设最稳。
+
 ## 支持的发送格式
 
 统一请求里 `format` 可取 `text`（默认）/ `markdown` / `html`。
