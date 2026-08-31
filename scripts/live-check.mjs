@@ -75,6 +75,7 @@ if (mailUser === undefined) {
   try {
     const opts = resolveSmtpOptions({ preset: 'netease-163', user: mailUser, pass: mailPass })
     line('端点', opts.endpoint, true)
+    line('发件人(MAIL FROM)', `${opts.sender}  （已强制等于认证账号，故 553 非 from 不一致所致）`, true)
     if (mailPass === undefined) {
       line('授权码', '未设置 NOTIFIER_MAIL_PASS —— 去邮箱【设置 → POP3/SMTP/IMAP】生成 16 位授权码', false)
       failures += 1

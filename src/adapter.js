@@ -303,6 +303,44 @@ const SMTP_PRESETS = {
  *   fromMustMatchUser: boolean, endpoint: string }}
  * @throws 预设名不存在、未配置 host、发件人与认证账号不一致
  */
+
+/**
+ * 把 nodemailer / SMTP 服务端抛出的错误翻译成可读提示。
+ *
+ * 网易 163 的几个错误码尤其反直觉，单看码根本猜不到原因，而且「凭据有效」
+ * （verify 能过）不代表「能发信」——服务端常在真正投递时才以 553 拒绝。
+ * 在这里把「码 → 人话 + 排查动作」一次性写死，省得每次遇到都重新分析：
+ * - 553 Local user only：认证账号被限制为「仅可发往本地用户 / 仅限站内」，
+ *       通常是新账号风控、授权码虽能登录但发信范围被限、或发件人与认证账号不一致。
+ * - 554：内容 / 行为被反垃圾拦截。
+ * - 535：认证失败（授权码错或已失效）。
+ *
+ * @param {unknown} error 原错误
+ * @param {{ user?: string, endpoint?: string }} [opts] 解析出的连接信息，用于提示
+ * @returns {Error} 附排查建议的错误
+ */
+function enhanceSmtpError(error, opts = {}) {
+  const raw = error instanceof Error ? error.message : String(error)
+  if (/553/i.test(raw)) {
+    const who = opts.user ?? '（未配置）'
+    return new Error(
+      `${raw}\n` +
+        `  → 网易返回 553（仅限站内投递 / 发信权限受限）。请依次排查：\n` +
+        `    1) 登录发件账号 ${who} → 设置 → POP3/SMTP/IMAP，确认 SMTP 已开启，并重新生成一次授权码；\n` +
+        `    2) 老授权码在改密码或长期未用后会失效：能认证却限制发信，重新生成可解；\n` +
+        `    3) 新账号 / 异常登录可能触发风控，被限为「仅可发给自己」，先发给自己验证，稍后或换网络重试；\n` +
+        `    4) 本插件已强制 MAIL FROM = 认证账号，故非 from/user 不一致所致，问题在账号权限。`,
+    )
+  }
+  if (/554/.test(raw)) {
+    return new Error(`${raw}\n  → 网易返回 554（被反垃圾策略拦截）：检查主题 / 正文是否含敏感词，或先发给自己做最小验证。`)
+  }
+  if (/535/.test(raw)) {
+    return new Error(`${raw}\n  → 网易返回 535（认证失败）：授权码错误或已失效，去邮箱重新生成 16 位客户端授权码。`)
+  }
+  return error instanceof Error ? error : new Error(raw)
+}
+
 export function resolveSmtpOptions(options = {}) {
   const presetName = str(options.preset) ?? 'custom'
   const preset = SMTP_PRESETS[presetName]
@@ -323,11 +361,20 @@ export function resolveSmtpOptions(options = {}) {
       `SMTP 未配置 host${presetName === 'custom' ? '（可改用 preset 预设省去这一步）' : ''}`,
     )
   }
-  const sender = from ?? user
   const fromMustMatchUser = preset.fromMustMatchUser === true
+  // 网易要求认证账号即发件人，user 缺失连 auth 都凑不齐。与其发到一半被服务端
+  // 用 553 拒掉、还让人误以为是收件人问题，不如在构造阶段就拦住。
+  if (fromMustMatchUser && user === undefined) {
+    throw new Error(
+      '发件账号未配置：网易要求认证账号即发件人，请设置 mail.smtp.user（或注入 NOTIFIER_MAIL_USER）',
+    )
+  }
+  // from 未配时回落认证账号：163 要求 MAIL FROM 与认证账号一致，代码已强制这一点，
+  // 所以「from ≠ user」在 sender 层面不会发生，下面的不一致检查只是兜用户手填错的 from。
+  const sender = from ?? user
   // 网易 / QQ / Gmail 都拒绝发件人与认证账号不一致的邮件（网易回 553）。
   // 与其让用户在 SMTP 错误码里猜，不如在构造阶段就挡住。
-  if (fromMustMatchUser && user !== undefined && sender !== undefined && sender !== user) {
+  if (fromMustMatchUser && sender !== undefined && sender !== user) {
     throw new Error(
       `发件人必须与认证账号一致（${sender} ≠ ${user}）：该服务商会直接拒收，请改 from 或留空`,
     )
@@ -430,7 +477,7 @@ function createSmtpAdapter(options = {}, signatureOptions = {}) {
       await (await transport()).verify()
       return {
         ok: true,
-        detail: `${opts.endpoint} 连接正常，凭据有效；${signatureNote(signatureOptions)}`,
+        detail: `${opts.endpoint} 连接正常，凭据有效；${signatureNote(signatureOptions)}（注：自检只验凭据，不保证发信权限，实际发送仍可能被服务端以 553 等拒绝）`,
       }
     },
     // nodemailer 不接受 AbortSignal，调用方取消后这里仍会跑完一次投递。
@@ -455,7 +502,13 @@ function createSmtpAdapter(options = {}, signatureOptions = {}) {
         signature,
         placement: signatureOptions.placement,
       })
-      const info = await (await transport()).sendMail(message)
+      let info
+      try {
+        info = await (await transport()).sendMail(message)
+      } catch (error) {
+        // 网易的错误码反直觉（553 指账号发信权限而非收件人），翻译成人话并附排查动作
+        throw enhanceSmtpError(error, opts)
+      }
       return { ok: true, detail: info.messageId, format, signed: signature !== undefined }
     },
     async dispose() {
