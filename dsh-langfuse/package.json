@@ -1,0 +1,100 @@
+{
+  "name": "@sduwall/dsh-langfuse",
+  "version": "0.3.0",
+  "description": "DSH 的 Langfuse LLM 可观测插件：每个会话一棵 OTel trace 树，带 Profile/工作台/clientId 多租户上下文、反馈打分与子 agent 血缘。Fork 自 TtTRz/dsh-langfuse (MIT)。",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "author": "sduwall (fork of TtTRz/dsh-langfuse)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://gitee.com/sduwall/dsh-wall-plugins.git",
+    "directory": "dsh-langfuse"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "langfuse",
+    "opentelemetry",
+    "observability",
+    "llm-tracing",
+    "cordis"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dsh": ">=0.1.7-rc.2",
+      "staticallyVerifiedVersions": [
+        "0.1.7-rc.2",
+        "0.2.0-rc.2",
+        "0.2.2-rc.5"
+      ],
+      "note": "Fork 自 TtTRz/dsh-langfuse 0.2.0，新增多租户上下文（profile/workspaceCode/clientId/environment）。peer 依赖放宽为覆盖 0.2.2-rc.5；telemetry seam API（SessionTelemetryBackend/Coordinator/Sink/SharingStatus）在 0.1.7~0.2.2 间签名一致，已用 dump-config 验证 compose 正确。"
+    }
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "biome check . && npm run typecheck && npm run test && npm run build",
+    "prepack": "npm run build",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/core": "^2.10.0",
+    "@opentelemetry/otlp-transformer": "^0.221.0",
+    "@opentelemetry/resources": "^2.10.0",
+    "@opentelemetry/sdk-trace-base": "^2.10.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-llm": ">=0.1.7-rc.2",
+    "@deepseek-ai/dsh-session": ">=0.1.7-rc.2",
+    "@deepseek-ai/dsh-session-telemetry": ">=0.1.7-rc.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.8",
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-command-feedback": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-error": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-invariants": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-scope": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-telemetry": "0.2.2-rc.5",
+    "@types/node": "^24.3.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
