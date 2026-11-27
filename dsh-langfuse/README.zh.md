@@ -41,6 +41,20 @@ dsh web   # 重启实例，聊一轮即可在 Langfuse 看到 trace
 
 有 key 即 `FULL` 实时上报；无 key 则 `DISABLED`。`LANGFUSE_TELEMETRY_MODE=FEEDBACK_ONLY` 收敛为反馈门控，`LANGFUSE_INCLUDE_GENERATION_INPUT=1` 导出 generation input。
 
+### 本地开发：用 `.env` 免手动设置
+
+上面那些 `export` 可以持久化到本地 `.env`，本地测试/启动自动加载，无需每次手敲；生产部署仍用系统环境变量或桌面端设置页，互不影响。
+
+```sh
+cp .env.example .env      # 填入自己的 LANGFUSE_HOST / 公钥 / 私钥
+# .env 已被 .gitignore 忽略，不会提交
+
+npm run test:live                              # 一键验证插件拦截 → 上报 → 落库
+npm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 dsh 会话
+```
+
+`test:live` 用 Node 的 `--env-file` 把 `.env` 注入验证脚本；`dsh:live` 用包装脚本把 `.env` 注入 dsh 进程（Windows 上 `LANGFUSE_X=1 dsh` 前缀赋值不可用，故用包装脚本保证跨平台一致）。两份用途共用同一批变量名 —— 与 `cordis.patch.yml` 读取的 `process.env.LANGFUSE_*` 完全一致。生产环境不要依赖 `.env`，改用系统环境变量或桌面端「可观测」设置页（配置存到本地文件后由客户端注入 dsh）。
+
 ### 多租户上下文（sduwall fork）
 
 宿主注入 `DSH_PROFILE` / `DSH_WORKSPACE_CODE` / `DSH_CLIENT_ID` 后，每条 turn trace 带以下可过滤元数据：
@@ -137,6 +151,20 @@ npm run test:install -- /path/to/stock-dsh-install
 
 - 一个可写入的 Langfuse 项目（Cloud 或自建），拿到 `pk-lf-…` / `sk-lf-…`，并确认 host（Cloud 用 `https://cloud.langfuse.com`，自建填自己的域名）。
 - dsh 0.2.2-rc.5，插件已装进目标 profile；密钥经桌面端「可观测」设置页或环境变量注入，切勿写进 `cordis.yml`。
+
+### 0. 验证「插件是否真的拦截并上报」（一键脚本）
+
+手动 curl OTLP 只能证明 Langfuse 服务端能收，绕过了插件。若要验证**插件本身**会不会拦截会话事件、转成 span 并上报，用仓库自带的 live 测试（连本地 Langfuse，从 `.env` 读取配置）：
+
+```sh
+# 前置：Langfuse 已启动；插件目录已 cp .env.example .env 并填好 key
+cd dsh-langfuse
+npm run test:live
+```
+
+它实例化真实的 `DshLangfuseBackend` + cordis Context，喂入一段模拟会话（turn / step / assistant message），`shutdown` 排空后查 ClickHouse `events_core`，断言带本次唯一标记的 span 已落库。通过即证明「拦截 → 折叠成 span → OTLP 上报 → 落库」全链路工作。
+
+该测试默认 `skip`，只有 `LANGFUSE_LIVE=1`（`test:live` 脚本经 `.env` 自动设置）时才运行，不污染常规 `npm test`。host 与 key 都来自 `.env`；换 Cloud 时把 `.env` 的 `LANGFUSE_HOST` 改成 Cloud 地址、填入对应 key 即可，脚本无需改动。
 
 ### 1. 无头校验（不启动会话）
 

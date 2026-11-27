@@ -43,6 +43,20 @@ dsh web   # restart the running instance, then take a turn
 
 With a key present the backend runs in `FULL` mode; without one it is `DISABLED`. `LANGFUSE_TELEMETRY_MODE=FEEDBACK_ONLY` narrows sharing to feedback-gated release, and `LANGFUSE_INCLUDE_GENERATION_INPUT=1` exports generation inputs.
 
+### Local development: no manual `export` with `.env`
+
+The `export`s above can be persisted in a local `.env` that is auto-loaded for local tests and launches. Production keeps using system env vars or the desktop settings page — the two are independent.
+
+```sh
+cp .env.example .env      # fill in your LANGFUSE_HOST / public key / secret key
+# .env is gitignored — never committed
+
+npm run test:live                              # one-command verify: intercept → export → persisted
+npm run dsh:live -- --profile langfuse-verify  # launch a real dsh session with the same .env
+```
+
+`test:live` injects `.env` via Node's `--env-file`; `dsh:live` uses a small wrapper to inject `.env` into the dsh process (Windows cmd rejects `LANGFUSE_X=1 dsh` prefix assignment, so the wrapper keeps behavior consistent across platforms). Both share the same variable names the `cordis.patch.yml` reads from `process.env.LANGFUSE_*`. Do not rely on `.env` in production — use system env vars or the desktop "Observability" settings tab instead.
+
 ### Multi-tenant context (sduwall fork)
 
 When the host injects `DSH_PROFILE` / `DSH_WORKSPACE_CODE` / `DSH_CLIENT_ID`, every turn trace
@@ -140,6 +154,20 @@ All tests above (and the installation smoke test) use a local mock collector and
 
 - A writable Langfuse project (Cloud or self-hosted): grab `pk-lf-…` / `sk-lf-…` and note the host (`https://cloud.langfuse.com` for Cloud, your own domain for self-hosted).
 - dsh 0.2.2-rc.5 with the plugin installed in the target profile; inject keys via the desktop "Observability" settings tab or environment variables — never write them into `cordis.yml`.
+
+### 0. Verify the plugin itself intercepts and exports (one-command script)
+
+A manual curl to OTLP only proves the Langfuse server can receive — it bypasses the plugin. To verify the **plugin itself** intercepts session events, folds them into spans, and exports them, run the bundled live test (connects to a local Langfuse, reads config from `.env`):
+
+```sh
+# Prerequisite: Langfuse is up; plugin dir has cp .env.example .env with keys filled in
+cd dsh-langfuse
+npm run test:live
+```
+
+It instantiates a real `DshLangfuseBackend` + cordis Context, feeds a simulated session (turn / step / assistant message), drains on `shutdown`, then queries ClickHouse `events_core` and asserts a span carrying a unique per-run marker landed. A pass proves the whole "intercept → fold into span → OTLP export → persisted" path.
+
+The test is skipped by default; it only runs when `LANGFUSE_LIVE=1` (set automatically via `.env` by the `test:live` script), so it does not pollute a regular `npm test`. Both host and keys come from `.env`; for Cloud, just change `LANGFUSE_HOST` and the keys there — the script itself needs no edits.
 
 ### 1. Headless check (no session needed)
 
