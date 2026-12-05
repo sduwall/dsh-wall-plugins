@@ -1,0 +1,89 @@
+# dsh-client-info Bundle 配置入口
+# 安装本 bundle 后，以下插件条目会合并进 profile 的插件列表。
+#
+# 出厂默认是「惰性」的：serverUrl / token 留空时插件正常加载，但只打印一条
+# WARN 并跳过全部上报，不会把 DSH 的启动或关闭挂在一个不存在的服务端上。
+#
+# 鉴权（dsh-manager 后端 TokenAuthProvider）：
+#   请求头 Authorization: Bearer <token>，token 为所有客户端共用的固定值，
+#   须与后端 security.auth.token 一致（默认 dsh-manager-token-2026）。
+#   apiKey 不是鉴权凭据，只是请求体里的审计字段，可留空。
+#
+# 部署时在 profile 的 cordis.patch.yml 里覆盖 id: dsh-client-info 的 config，
+# 不要把凭据写回本文件（它属于 npm 包，会被升级覆盖）。
+#
+# 覆盖示例（写在 profile 的 cordis.patch.yml）：
+#   - id: dsh-client-info
+#     config:
+#       enabled: true
+#       serverUrl: http://your-dsh-manager:8080
+#       token: dsh-manager-token-2026   # 后端 security.auth.token
+#       apiKey: ak-prod-001             # 可选，仅审计
+#       userId: u1001
+#       userName: zhangsan
+#       department: 研发中心
+#       tenantId: t_001
+#       heartbeatInterval: 300
+#       requestTimeout: 5000
+#       maxAttempts: 3
+#       retryBaseDelay: 1000
+#       reportOnClose: true
+#       reportOnlineDuration: true      # false 时在线时长固定上报 0
+#       notify:                         # 事件通知（走 dsh-wall-notifier 的发送能力）
+#         enabled: false                # 默认关闭：发信是不可逆的外部副作用，需显式打开
+#         events:
+#           login: true                 # 客户端上线
+#           heartbeat: false            # 每次心跳成功（建议保持关闭，5 分钟一封会刷屏）
+#           close: true                 # 客户端下线
+#           failure: true               # 上报失败（连续失败达阈值后告警）
+#         channel: mail                 # mail / im / both（通道参数在 notifier 里配）
+#         failureStreak: 2              # 连续失败几次才发第一条告警
+#         minIntervalSec: 300           # 同类事件的最小间隔（秒）；0 不节流
+#         subjectPrefix: '[DSH]'
+#         mail: { to: [] }              # 留空则用 notifier 的 defaultRecipients
+#         im: { to: [] }
+- insert:
+    - id: dsh-client-info
+      name: dsh-client-info
+      config:
+        enabled: true
+        serverUrl: ''             # 必填才会上报；留空则整体跳过
+        token: ''                 # 共享鉴权 Token；留空则整体跳过
+        apiKey: ''                # 仅落库审计，不参与鉴权，可留空
+        # clientId: ''            # 留空自动探测本机网卡 MAC（后端要求 clientId 必须是 MAC）
+        # userId: ''
+        # userName: ''
+        # department: ''
+        # tenantId: ''
+        # clientVersion: ''       # 留空取插件版本号
+        heartbeatInterval: 300    # 心跳间隔（秒），与后端 client.report.heartbeat-interval 对齐
+        requestTimeout: 5000      # 单次上报超时（毫秒）
+        maxAttempts: 3            # 单次上报最大尝试次数（含首次），指数退避重试
+        retryBaseDelay: 1000      # 重试基础退避（毫秒）
+        reportOnClose: true       # 关闭时上报 CLOSE
+        reportOnlineDuration: true # 是否上报真实在线时长；false 时固定上报 0
+                                  # 后端默认（online-duration-source=SERVER）自行计算，忽略本值
+        # 会话生命周期跟随谁：
+        #   host  （默认）：宿主进程活着就算在线，CLOSE 在插件卸载/DSH 退出时上报；
+        #                   兼容无 GUI 的命令行 / headless 部署（那里永远不会有人开浏览器）。
+        #   window：关闭 DSH 页面窗口就上报 CLOSE 并停心跳，重新打开页面再 LOGIN。
+        #           浏览器版 DSH 用这个——关掉标签页即视为用户离开。
+        # 切换为 window 后，下方 windowGraceSec 才生效。
+        sessionScope: host
+        windowGraceSec: 10        # window 模式下，最后一个页面关闭后等多久才判定下线（秒，1–600）。
+                                  # 不能为 0：浏览器刷新页面 = SSE 断开再重连，宽限期防误判。
+        # 事件通知：把上面的生命周期事件通过 dsh-wall-notifier 发成邮件/消息。
+        # 出厂关闭（发送是不可逆的外部副作用），在设置界面打开即可，无需改这里。
+        notify:
+          enabled: false
+          events:
+            login: true           # 客户端上线
+            heartbeat: false      # 每次心跳成功（默认关：5 分钟一封会刷屏）
+            close: true           # 客户端下线
+            failure: true         # 上报失败（连续失败达阈值后告警）
+          channel: mail           # mail / im / both
+          failureStreak: 2        # 连续失败几次才发第一条告警
+          minIntervalSec: 300     # 同类事件的最小间隔（秒）；0 = 不节流
+          subjectPrefix: '[DSH]'
+          mail: { to: [] }        # 留空则用 dsh-wall-notifier 的 defaultRecipients
+          im: { to: [] }
