@@ -5,9 +5,9 @@
 
 > [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Langfuse LLM 可观测插件——每个 agent 会话一棵 OpenTelemetry trace 树，附反馈打分与子 agent 血缘。
 
-[![npm version](https://img.shields.io/npm/v/dsh-langfuse)](https://www.npmjs.com/package/dsh-langfuse)
-[![license](https://img.shields.io/npm/l/dsh-langfuse)](LICENSE)
-[![node](https://img.shields.io/node/v/dsh-langfuse)](https://nodejs.org)
+[![npm version](https://img.shields.io/npm/v/@sduwall/dsh-langfuse)](https://www.npmjs.com/package/@sduwall/dsh-langfuse)
+[![license](https://img.shields.io/npm/l/@sduwall/dsh-langfuse)](LICENSE)
+[![node](https://img.shields.io/node/v/@sduwall/dsh-langfuse)](https://nodejs.org)
 
 把每个 agent 会话以 OpenTelemetry trace 树上报到 [Langfuse](https://langfuse.com)：**turn → trace**、**模型 step → generation**、**工具调用 → tool span**，带 GenAI 语义约定属性、token 用量、首 token 时间与错误状态。
 

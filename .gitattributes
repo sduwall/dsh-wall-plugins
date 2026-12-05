@@ -1,0 +1,11 @@
+# 所有入库文本统一 LF，避免 Windows 提交把整仓改成 CRLF
+* text=auto eol=lf
+
+*.tgz -text
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary

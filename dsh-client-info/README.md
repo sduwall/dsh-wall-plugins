@@ -425,3 +425,7 @@ dsh-client-info/
 │   └── settings-bridge.js# 回环配置桥路由：describe / mutate / probe / notify-test / presence(SSE)，凭据脱敏与来源校验
 └── tests/                # 纯函数单元测试 + 配置桥/bundle 契约 + 界面渲染（Hook 规则）+ 真实 Cordis 生命周期冒烟测试
 ```
+
+## 许可证
+
+[MIT](./LICENSE)，版权归 sduwall。

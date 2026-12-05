@@ -22,6 +22,8 @@
     "LICENSE"
   ],
   "license": "MIT",
+  "homepage": "https://gitee.com/sduwall/dsh-wall-plugins/tree/main/dsh-langfuse",
+  "bugs": "https://gitee.com/sduwall/dsh-wall-plugins/issues",
   "author": "sduwall (fork of TtTRz/dsh-langfuse)",
   "repository": {
     "type": "git",

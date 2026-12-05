@@ -6,10 +6,10 @@
 
 > Langfuse LLM observability for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) — one OpenTelemetry trace tree per agent session, with feedback scores and subagent lineage.
 
-[![npm version](https://img.shields.io/npm/v/dsh-langfuse)](https://www.npmjs.com/package/dsh-langfuse)
-[![license](https://img.shields.io/npm/l/dsh-langfuse)](LICENSE)
-[![node](https://img.shields.io/node/v/dsh-langfuse)](https://nodejs.org)
-[![downloads](https://img.shields.io/npm/dm/dsh-langfuse)](https://www.npmjs.com/package/dsh-langfuse)
+[![npm version](https://img.shields.io/npm/v/@sduwall/dsh-langfuse)](https://www.npmjs.com/package/@sduwall/dsh-langfuse)
+[![license](https://img.shields.io/npm/l/@sduwall/dsh-langfuse)](LICENSE)
+[![node](https://img.shields.io/node/v/@sduwall/dsh-langfuse)](https://nodejs.org)
+[![downloads](https://img.shields.io/npm/dm/@sduwall/dsh-langfuse)](https://www.npmjs.com/package/@sduwall/dsh-langfuse)
 
 Send every agent session to [Langfuse](https://langfuse.com) as an OpenTelemetry trace tree — **turn → trace**, **model step → generation**, **tool call → tool span** — with GenAI semantic-convention attributes, token usage, time-to-first-token, and error statuses.
 
