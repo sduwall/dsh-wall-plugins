@@ -6,10 +6,10 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
-import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as plugin from '../src/index.js'
+import { MemorySettings } from './helpers/memory-settings.mjs'
 
 /**
  * 关掉「与 Wall Harness Desk 客户端互斥」检测：本机若真的装了客户端且开着会话上报，
@@ -533,34 +533,19 @@ function openSse(port) {
 }
 
 /**
- * 内存版 settings provider：复刻 dsh-settings 的 Provider 契约
- * （writable / load / persist / publish），用于驱动运行时配置变更。
+ * 内存版 settings 服务：复刻 0.2.x `SettingsForms` 的鸭子类型接口
+ * （describe / mutate / update / writable / configure），见
+ * `tests/helpers/memory-settings.mjs`。写入会经 `fiber.update()` 把新配置推回插件
+ * 并广播 `loader/volatile-update`，与真实 loader 的行为一致。
  */
-class MemorySettingsProvider extends SettingsProvider {
-  constructor(ctx, doc = {}) {
-    super(ctx)
-    this.doc = doc
-  }
-
-  get writable() {
-    return true
-  }
-
-  async load() {
-    return this.doc
-  }
-
-  async persist(ns, section) {
-    this.doc = { ...this.doc, [ns]: section }
-  }
-}
+const MemorySettingsProvider = MemorySettings
 
 /** 构造带 settings 服务的根上下文 */
 async function createRootWithSettings(home, doc) {
   const root = new Context()
   root.provide('dshHomePath', home ? (...segments) => path.join(home, ...segments) : dshHomePath)
   await root.plugin(Timer)
-  await root.plugin(MemorySettingsProvider, doc)
+  await root.plugin(MemorySettings, { doc, schemas: { 'dsh-client-info': plugin.Config } })
   return root
 }
 
@@ -719,13 +704,16 @@ test('window 模式：打开页面窗口触发 LOGIN，关闭页面触发 CLOSE�
   const root = new Context()
   root.provide('dshHomePath', (...segments) => path.join(home, ...segments))
   await root.plugin(Timer)
-  await root.plugin(MemorySettingsProvider, {
-    'dsh-client-info': {
-      serverUrl: `http://127.0.0.1:${port}`,
-      token: TOKEN,
-      sessionScope: 'window',
-      windowGraceSec: 1,
+  await root.plugin(MemorySettings, {
+    doc: {
+      'dsh-client-info': {
+        serverUrl: `http://127.0.0.1:${port}`,
+        token: TOKEN,
+        sessionScope: 'window',
+        windowGraceSec: 1,
+      },
     },
+    schemas: { 'dsh-client-info': plugin.Config },
   })
   await root.plugin(WebServer, { host: '127.0.0.1', port: 0 })
 
@@ -766,13 +754,16 @@ test('window 模式：刷新页面（关闭后 1 秒内重开）不误判离线�
   const root = new Context()
   root.provide('dshHomePath', (...segments) => path.join(home, ...segments))
   await root.plugin(Timer)
-  await root.plugin(MemorySettingsProvider, {
-    'dsh-client-info': {
-      serverUrl: `http://127.0.0.1:${port}`,
-      token: TOKEN,
-      sessionScope: 'window',
-      windowGraceSec: 2,
+  await root.plugin(MemorySettings, {
+    doc: {
+      'dsh-client-info': {
+        serverUrl: `http://127.0.0.1:${port}`,
+        token: TOKEN,
+        sessionScope: 'window',
+        windowGraceSec: 2,
+      },
     },
+    schemas: { 'dsh-client-info': plugin.Config },
   })
   await root.plugin(WebServer, { host: '127.0.0.1', port: 0 })
 

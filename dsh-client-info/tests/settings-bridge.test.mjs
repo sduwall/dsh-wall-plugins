@@ -9,9 +9,9 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
-import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { registerBridgeRoutes, BRIDGE_PREFIX, isLoopbackRequest, toWireView } from '../src/settings-bridge.js'
+import { MemorySettings } from './helpers/memory-settings.mjs'
 
 /**
  * 与插件一致的最小 Schema（含两个 secret 字段）。
@@ -32,39 +32,26 @@ const TestConfig = Schema.object({
   heartbeatInterval: Schema.number().default(300).min(10),
 })
 
-/** 内存 settings provider */
-class MemoryProvider extends SettingsProvider {
-  constructor(ctx, options = {}) {
-    super(ctx)
-    this.doc = options.doc ?? {}
-    this.readOnly = options.readOnly === true
-  }
-
-  get writable() {
-    return !this.readOnly
-  }
-
-  async load() {
-    return this.doc
-  }
-
-  async persist(ns, section) {
-    this.doc = { ...this.doc, [ns]: section }
-  }
-}
-
-/** 起一套「webServer + settings + 桥路由」的真实环境 */
+/**
+ * 起一套「webServer + settings + 桥路由」的真实环境。
+ *
+ * <p>settings 用内存实现，但接口与 0.2.x 的 `SettingsForms` 一致：
+ * `describe({redactSecrets})` / `mutate(ns, ops, revision)` / `writable`。
+ */
 async function startHarness(options = {}) {
   const root = new Context()
   await root.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-  await root.plugin(MemoryProvider, options)
+  await root.plugin(MemorySettings, {
+    doc: options.doc ?? {},
+    schemas: { 'dsh-client-info': TestConfig },
+    base: options.base ?? {},
+    readOnly: options.readOnly === true,
+  })
 
-  let scope
   await root.plugin({
     name: 'test-owner',
     inject: ['settings', 'webServer'],
     apply(ctx) {
-      scope = ctx.settings.register('dsh-client-info', TestConfig, { base: options.base ?? {} })
       ctx.effect(() => registerBridgeRoutes(ctx, options.hooks ?? {}))
     },
   })
@@ -78,7 +65,7 @@ async function startHarness(options = {}) {
     })
     return { status: response.status, json: await response.json().catch(() => undefined) }
   }
-  return { root, port, call, scope, provider: root.get('settings') }
+  return { root, port, call, provider: root.get('settings') }
 }
 
 test('describe 返回脱敏视图：secret 原文永不回传，只报告是否已配置', async () => {
@@ -176,11 +163,11 @@ test('Schema 约束在桥上同样生效（非法值被拒绝且不落盘）', a
 })
 
 test('过期 revision 被拒绝，防止界面脏写覆盖并发修改', async () => {
-  const { root, call, scope } = await startHarness()
+  const { root, call, provider } = await startHarness()
   try {
     const stale = await call('/describe')
     // 模拟另一处（文件编辑/另一个标签页）先写入，使 revision 前进
-    await scope.update({ userName: '并发写入' })
+    await provider.update('dsh-client-info', { userName: '并发写入' })
     const write = await call('/mutate', {
       ops: [{ op: 'set', path: ['userName'], value: '界面写入' }],
       expectedRevision: stale.json.value.revision,
