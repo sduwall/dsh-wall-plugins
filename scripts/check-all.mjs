@@ -41,7 +41,12 @@ for (const name of plugins) {
     results.push({ name, status: '无 test/check 脚本' });
     continue;
   }
-  if (!existsSync(join(dir, 'node_modules'))) {
+  // 零依赖包（如共享工具包）不装 node_modules 也能跑，别误判成「未安装依赖」。
+  const depCount =
+    Object.keys(pkg.dependencies ?? {}).length +
+    Object.keys(pkg.devDependencies ?? {}).length +
+    Object.keys(pkg.peerDependencies ?? {}).length;
+  if (depCount > 0 && !existsSync(join(dir, 'node_modules'))) {
     results.push({ name, status: `跳过：未安装依赖（cd ${name} && npm install）` });
     continue;
   }

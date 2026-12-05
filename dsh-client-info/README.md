@@ -205,6 +205,20 @@ dsh-client-info:
 > 限制：配置界面依赖本机浏览器访问 DSH 的 Web 服务（loopback 校验）。
 > 通过远程地址访问 GUI 时无法保存配置，请改用 `$DSH_HOME/settings.yaml`。
 
+### 与 Wall Harness Desk 客户端共存（重要）
+
+`deepseek-harness-desk`（品牌 Wall Harness Desk）**自带同一套会话上报**：启动时 `LOGIN`、
+每 300 秒 `HEARTBEAT`、退出时 `CLOSE`，字段与本插件一致（`clientId` 取本机 MAC）。
+所以同一台机器上「客户端 + 本插件」都开着时，管控端会收到两条在线会话（同 `clientId`、
+不同 `loginTime`），在线台数虚高、离线判定也会互相打架。
+
+启用本插件后，请在 Wall Harness Desk「设置 → 云端」关闭 **「上报在线会话」**
+（默认开启，对应 `cloud.json` 的 `session_report_enabled`）。该开关与「发送匿名使用遥测」
+（`telemetry_enabled`，走 `/api/v1/track`）**相互独立**：关掉会话上报不会影响埋点，
+埋点链路该开还开着。
+
+反过来，如果只用客户端、不装本插件，就不需要动这个开关——两套实现只留一套即可。
+
 ## 事件通知
 
 除上报之外，插件还能在生命周期事件发生时发邮件或消息（上线 / 心跳 / 下线 / 上报失败）。

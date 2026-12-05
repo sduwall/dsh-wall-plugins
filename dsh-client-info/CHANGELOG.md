@@ -9,6 +9,15 @@
   dsh-settings `>=0.2.1-rc.5 <0.2.4` 范围内全部 17 个已发布版本，经 dsh-plugins 仓共享
   验证器（`pnpm verify:env`）真机安装 + import + 契约探测通过。
 
+## 0.1.1
+
+- 设置桥改为依赖共享包 `@sduwall/dsh-wall-settings-bridge`：`src/settings-bridge.js` 只剩
+  `BRIDGE_PREFIX` / `BRIDGE_NAMESPACE` 与一层转发，回环校验、JSON 收发、脱敏、`describe`/`mutate`
+  路由、SSE presence 全部由共享包提供（行为不变，`tests/settings-bridge.test.mjs` 19 条断言仍覆盖原契约）。
+- 设置页顶部新增共存提醒：启用本插件后应在 Wall Harness Desk「设置 → 云端」关闭「上报在线会话」，
+  否则客户端与本插件会各发一路 LOGIN/心跳/CLOSE，同一台机器被算成两条在线会话；
+  该开关与「发送匿名使用遥测」独立，关闭不影响 `/api/v1/track` 埋点。
+
 ## 0.1.0
 
 - 客户端会话生命周期上报：LOGIN / HEARTBEAT / CLOSE 三段式对接 `dsh-manager-backend`。

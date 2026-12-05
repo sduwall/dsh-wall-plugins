@@ -1,6 +1,6 @@
 {
   "name": "@sduwall/dsh-wall-notifier",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH 插件：内网邮件 / 消息发送能力。既作为 Cordis 服务供其他插件调用，也注册为工具供大模型调用",
   "license": "MIT",
   "author": "sduwall",
@@ -42,7 +42,8 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.1"
+    "@deepseek-ai/schemastery": "^3.18.1",
+    "@sduwall/dsh-wall-settings-bridge": "^0.1.0"
   },
   "optionalDependencies": {
     "nodemailer": "^6.10.1"

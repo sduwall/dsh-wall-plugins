@@ -13,6 +13,11 @@ wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/dee
 | [dsh-langfuse](./dsh-langfuse) | `@sduwall/dsh-langfuse` | Langfuse LLM 可观测：每会话一棵 OTel trace 树，带 Profile / 工作台 / clientId 多租户上下文、反馈打分、子 agent 血缘 | dsh `0.2.2-rc.5` |
 | [dsh-client-info](./dsh-client-info) | `dsh-client-info` | 客户端信息上报：按 LOGIN / HEARTBEAT / CLOSE 上报到 dsh-manager，带设置面板与事件通知 | cordis `4.0.5`–`4.2.0-alpha.2`、dsh-settings `0.2.1-rc.5`–`0.2.3-alpha.3` |
 | [dsh-wall-notifier](./dsh-wall-notifier) | `@sduwall/dsh-wall-notifier` | 内网邮件 / 消息发送：既是供其他插件调用的 Cordis 服务，也注册为模型工具；带设置面板与通道自检 | dsh `>=0.1.2-alpha`、dsh-settings `>=0.1.2-alpha.2` |
+| [dsh-wall-settings-bridge](./dsh-wall-settings-bridge) | `@sduwall/dsh-wall-settings-bridge` | **内部共享包**，不是插件：回环校验、JSON 收发、密钥脱敏、`describe`/`mutate` 路由、SSE presence，供带设置面板的插件复用 | 不含插件入口，由调用方决定 |
+
+`dsh-wall-settings-bridge` 没有 Cordis 入口、不会被装进 profile，只作为上面两个插件的依赖存在：
+`dsh-client-info` 的 `src/settings-bridge.js` 与 `dsh-wall-notifier` 的 `src/ui-server.js` 都是它的薄适配层。
+新增带设置页的插件时优先复用它，别再把回环校验、脱敏、`revision` 对账重写一遍。
 
 `dsh-client-info` 原在 `dsh-plugins` monorepo 内维护、`dsh-wall-notifier` 原在独立仓库
 `gitee.com/sduwall/dsh-wall-notifier` 维护，两者现均以 `git subtree` 整体迁入本仓（保留原提交历史）。
@@ -53,9 +58,24 @@ node scripts/check-all.mjs dsh-client-info # 只跑一个
 cd dsh-langfuse  && npm ci    && npm run check
 cd dsh-client-info && npm install && npm test
 cd dsh-wall-notifier && npm install && npm run check
+cd dsh-wall-settings-bridge && npm test
 ```
 
 `dsh-client-info` 迁入时没有带走原仓的 `node_modules`（原仓是 hoisted 软链），首次使用需在插件目录内自行安装依赖。
+
+**共享包未发布时的本地解析**：`dsh-client-info` / `dsh-wall-notifier` 在 `package.json` 里声明的是
+`"@sduwall/dsh-wall-settings-bridge": "^0.1.0"`，本地开发用链接指向同仓子目录即可（`npm install` 会覆盖该链接，需重建）：
+
+```powershell
+# Windows
+New-Item -ItemType Junction -Path dsh-client-info\node_modules\@sduwall\dsh-wall-settings-bridge `
+  -Target ..\..\dsh-wall-settings-bridge
+```
+
+```bash
+# macOS / Linux
+ln -s ../../dsh-wall-settings-bridge dsh-client-info/node_modules/@sduwall/dsh-wall-settings-bridge
+```
 
 ## 新增插件
 
@@ -81,3 +101,6 @@ git push -u origin main
 
 发布按插件单独进行：`cd dsh-<名字> && npm version <major|minor|patch> && npm publish`，
 并打 `dsh-<名字>@<version>` 形式的 tag 便于追溯。
+
+**发布顺序**：先发 `@sduwall/dsh-wall-settings-bridge`，再发依赖它的 `dsh-client-info` / `dsh-wall-notifier`。
+共享包改了接口要先升 minor、发版，再回头把插件的依赖范围提上去；共享包只修内部实现时可只升 patch。

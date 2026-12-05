@@ -68,9 +68,10 @@ function capture() {
 function json(res) {
   return JSON.parse(String(res._buf))
 }
-async function callExact(path, { method = 'GET', body } = {}) {
+async function callExact(path, { method = 'GET', body, remote = '127.0.0.1' } = {}) {
   const res = capture()
-  const req = { method, url: path }
+  // 桥只接受本机来源，夹具必须带上 socket.remoteAddress，否则一律 403
+  const req = { method, url: path, socket: { remoteAddress: remote } }
   if (body !== undefined) {
     req.on = (ev, cb) => {
       if (ev === 'data') cb(Buffer.from(JSON.stringify(body)))
@@ -160,13 +161,26 @@ const ok = (cond, msg) => {
   registerUi(lateServer, { namespace: NS, getSettings: () => provided, api, schema: Config })
 
   const res1 = capture()
-  await late.get(`/${NS}/api/config`)({ method: 'GET', on: () => {} }, res1)
+  await late.get(`/${NS}/api/config`)(
+    { method: 'GET', on: () => {}, socket: { remoteAddress: '127.0.0.1' } },
+    res1,
+  )
   ok(json(res1).code === 'settings-absent', 'settings 未激活时返回 settings-absent')
 
   provided = settings
   const res2 = capture()
-  await late.get(`/${NS}/api/config`)({ method: 'GET', on: () => {} }, res2)
+  await late.get(`/${NS}/api/config`)(
+    { method: 'GET', on: () => {}, socket: { remoteAddress: '127.0.0.1' } },
+    res2,
+  )
   ok(json(res2).ok === true, 'settings 激活后同一路由自行恢复（惰性取）')
+}
+
+// 7) 非本机来源：写密钥的接口必须拒绝
+{
+  const res = await callExact(`/${NS}/api/config`, { remote: '192.168.1.20' })
+  ok(res._s === 403, '非回环来源读取配置返回 403')
+  ok(json(res).code === 'forbidden', '非回环来源被标记 forbidden')
 }
 
 console.log(`\nall ui bridge tests passed (${passed} assertions)`)

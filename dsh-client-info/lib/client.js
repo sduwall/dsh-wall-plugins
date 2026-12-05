@@ -737,6 +737,24 @@ window.__ModuleLoader__.load({
           '所有修改保存后立即生效，无需重启 DSH。',
         ),
         readOnlyNotice,
+        // 跨 tab 的共存提醒：插件与客户端都会发会话上报，同时开会把同一台机器算成两条会话
+        h(
+          'p',
+          {
+            style: {
+              margin: '0 0 16px',
+              padding: '8px 10px',
+              fontSize: 12,
+              lineHeight: 1.6,
+              borderRadius: 6,
+              background: 'var(--dsh-color-warning-bg, rgba(255,193,7,0.12))',
+              border: '1px solid var(--dsh-color-warning-border, rgba(255,193,7,0.35))',
+            },
+          },
+          '启用本插件后，请在 Wall Harness Desk「设置 → 云端」关闭「上报在线会话」：',
+          '客户端与本插件都会发 LOGIN / 心跳 / CLOSE，同时开会把同一台机器算成两条在线会话。',
+          '该开关与「发送匿名使用遥测」相互独立，关闭它不影响 /api/v1/track 埋点。',
+        ),
         // 标签栏：把原本很长的单页拆成三栏
         h(
           'div',
