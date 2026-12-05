@@ -12,10 +12,12 @@ wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/dee
 | --- | --- | --- | --- |
 | [dsh-langfuse](./dsh-langfuse) | `@sduwall/dsh-langfuse` | Langfuse LLM 可观测：每会话一棵 OTel trace 树，带 Profile / 工作台 / clientId 多租户上下文、反馈打分、子 agent 血缘 | dsh `0.2.2-rc.5` |
 | [dsh-client-info](./dsh-client-info) | `dsh-client-info` | 客户端信息上报：按 LOGIN / HEARTBEAT / CLOSE 上报到 dsh-manager，带设置面板与事件通知 | cordis `4.0.5`–`4.2.0-alpha.2`、dsh-settings `0.2.1-rc.5`–`0.2.3-alpha.3` |
+| [dsh-wall-notifier](./dsh-wall-notifier) | `@sduwall/dsh-wall-notifier` | 内网邮件 / 消息发送：既是供其他插件调用的 Cordis 服务，也注册为模型工具；带设置面板与通道自检 | dsh `>=0.1.2-alpha`、dsh-settings `>=0.1.2-alpha.2` |
 
-`dsh-client-info` 原在 `dsh-plugins` monorepo 内维护，现整体迁入本仓。`dsh-wall-notifier`、`dsh-wall-mcp-manager`
-仍在各自独立仓库，`dsh-wall-mdb-manager` 留在 `dsh-plugins` monorepo，后续需要统一时再用 `git subtree`
-迁入以保留提交历史。
+`dsh-client-info` 原在 `dsh-plugins` monorepo 内维护、`dsh-wall-notifier` 原在独立仓库
+`gitee.com/sduwall/dsh-wall-notifier` 维护，两者现均以 `git subtree` 整体迁入本仓（保留原提交历史）。
+`dsh-wall-mcp-manager` 仍在独立仓库，`dsh-wall-mdb-manager` 留在 `dsh-plugins` monorepo，
+后续需要统一时同样用 `git subtree` 迁入。
 
 ## 安装
 
@@ -25,6 +27,7 @@ wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/dee
 ```bash
 dsh plugin --profile <profile> add @sduwall/dsh-langfuse
 dsh plugin --profile <profile> add dsh-client-info
+dsh plugin --profile <profile> add @sduwall/dsh-wall-notifier
 ```
 
 也可以先在本地 clone 后按路径安装：`dsh plugin --profile <profile> add ./dsh-client-info`。
@@ -49,6 +52,7 @@ node scripts/check-all.mjs dsh-client-info # 只跑一个
 ```bash
 cd dsh-langfuse  && npm ci    && npm run check
 cd dsh-client-info && npm install && npm test
+cd dsh-wall-notifier && npm install && npm run check
 ```
 
 `dsh-client-info` 迁入时没有带走原仓的 `node_modules`（原仓是 hoisted 软链），首次使用需在插件目录内自行安装依赖。
