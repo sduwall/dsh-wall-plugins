@@ -212,12 +212,30 @@ dsh-client-info:
 所以同一台机器上「客户端 + 本插件」都开着时，管控端会收到两条在线会话（同 `clientId`、
 不同 `loginTime`），在线台数虚高、离线判定也会互相打架。
 
-启用本插件后，请在 Wall Harness Desk「设置 → 云端」关闭 **「上报在线会话」**
-（默认开启，对应 `cloud.json` 的 `session_report_enabled`）。该开关与「发送匿名使用遥测」
-（`telemetry_enabled`，走 `/api/v1/track`）**相互独立**：关掉会话上报不会影响埋点，
-埋点链路该开还开着。
+**同一后端只允许一路上报，插件侧已强制互斥**：启动（以及第一次心跳）时读取客户端的
+`cloud.json`（仅 `baseUrl` 与 `sessionReportEnabled` 两个字段，不碰凭据），判定规则是
+
+| 条件 | 结果 |
+| --- | --- |
+| 读不到客户端配置（没装 / 没跑过） | 正常上报 |
+| 客户端会话上报已关闭 | 正常上报 |
+| 客户端指向另一个后端 | 正常上报（写的是不同台账） |
+| 同后端 + 客户端会话上报开启 | **暂停上报**，设置页红色阻塞提示 |
+| 客户端配置解析失败 | 正常上报（fail-open，不因读不懂新版配置就停摆） |
+
+被挡住时的表现：不发 LOGIN、不发心跳、不发失败通知（这是配置冲突而非故障），只在宿主日志
+打一条 WARN；设置页顶部出现红色提示，给出客户端配置文件路径、冲突后端地址与两步操作指引。
+用户在客户端「设置 → 云端」关掉「上报在线会话」后，点提示里的 **「重新检测」**
+（`POST /api/dsh-client-info/coexist-retry`）即可立刻建立会话，不用重启 DSH。
+运行期间客户端被打开上报时，下一次心跳（最长 5 分钟）或下次打开设置页就会发现并自动收敛为下线。
+
+> 客户端那侧的开关叫「上报在线会话」，与「发送匿名使用遥测」（`telemetry_enabled`，
+> 走 `/api/v1/track`）**相互独立**：关掉会话上报不影响埋点。
 
 反过来，如果只用客户端、不装本插件，就不需要动这个开关——两套实现只留一套即可。
+客户端的 `cloud.json` 位置：Windows `%APPDATA%\com.deepseek.harnessdesk\cloud.json`，
+macOS `~/Library/Application Support/com.deepseek.harnessdesk/cloud.json`，
+Linux `$XDG_DATA_HOME/com.deepseek.harnessdesk/cloud.json`。
 
 ## 事件通知
 

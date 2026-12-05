@@ -1,6 +1,6 @@
 {
   "name": "@sduwall/dsh-wall-settings-bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DSH 插件共用的设置桥：回环校验、JSON 收发、密钥脱敏、settings describe/mutate 路由、SSE 在线连接",
   "license": "MIT",
   "author": "sduwall",

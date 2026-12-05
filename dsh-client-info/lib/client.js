@@ -485,6 +485,7 @@ window.__ModuleLoader__.load({
       // loading / unavailable 两个分支会中途返回，若把它写在后面，
       // 状态从 loading 切到 ready 时 Hook 数量会突然变多，触发 React #310 整块白屏。
       const [tab, setTab] = react.useState('basic')
+      const [retrying, setRetrying] = react.useState(false)
 
       /** 拉取当前配置（脱敏视图） */
       const reload = react.useCallback(async () => {
@@ -497,6 +498,8 @@ window.__ModuleLoader__.load({
             secrets: response.value.secrets ?? [],
             revision: response.value.revision,
             writable: response.writable !== false,
+            // 宿主顺带回传的互斥状态（是否被客户端上报挡住）
+            coexist: response.runtime?.coexist,
           })
         } else {
           setState({ status: 'unavailable', message: response.message, code: response.code })
@@ -608,6 +611,23 @@ window.__ModuleLoader__.load({
             ? `${result.message}（clientId=${result.clientId}，本机 IP=${result.userIp}）`
             : `${result.message}${result.code === undefined ? '' : `（业务码 ${result.code}）`}`,
         })
+      }
+
+      /** 冲突解除后重新对账：让宿主立刻重新检测并建立会话，不必重启 DSH */
+      const retryCoexist = async () => {
+        setRetrying(true)
+        setNotice(undefined)
+        const response = await callBridge('/coexist-retry', {})
+        setRetrying(false)
+        if (response.ok) {
+          setNotice({ kind: 'success', text: '检测通过，本插件已恢复上报' })
+        } else {
+          setNotice({
+            kind: 'error',
+            text: response.coexist?.message ?? response.message ?? '仍未检测通过',
+          })
+        }
+        await reload()
       }
 
       const overriddenBadge = (key) =>
@@ -727,6 +747,72 @@ window.__ModuleLoader__.load({
         borderBottom: '1px solid var(--dsh-color-border, rgba(128,128,128,0.25))',
       }
 
+      /**
+       * 与 Wall Harness Desk 客户端的共存提示。
+       *
+       * 宿主在 describe 里回传 runtime.coexist：
+       * - blocked=true：客户端正在向同一后端上报，本插件已暂停 → 红色阻塞块 + 重新检测；
+       * - 其余情况：黄色常驻提醒，告诉用户两套实现只该留一套。
+       */
+      const coexist = state.coexist
+      const coexistNotice =
+        coexist?.blocked === true
+          ? h(
+              'div',
+              {
+                style: {
+                  margin: '0 0 16px',
+                  padding: '10px 12px',
+                  fontSize: 12,
+                  lineHeight: 1.7,
+                  borderRadius: 6,
+                  background: 'var(--dsh-color-danger-bg, rgba(220,38,38,0.10))',
+                  border: '1px solid var(--dsh-color-danger-border, rgba(220,38,38,0.45))',
+                },
+              },
+              h('p', { style: { margin: '0 0 6px', fontSize: 13, fontWeight: 600 } }, '本插件已暂停上报：与客户端上报冲突'),
+              h('p', { style: { margin: '0 0 6px' } }, coexist.message),
+              h(
+                'p',
+                { style: { margin: '0 0 8px', opacity: 0.75 } },
+                `客户端配置：${coexist.clientPath || '未检测到'}（会话上报 → ${coexist.clientBaseUrl || '未知后端'}）`,
+                h('br'),
+                '同一后端只能有一路上报：请二选一。关闭客户端那一路后点「重新检测」，本插件会立刻建立会话。',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: retrying,
+                  onClick: () => void retryCoexist(),
+                  style: {
+                    padding: '5px 12px',
+                    fontSize: 12,
+                    cursor: retrying ? 'default' : 'pointer',
+                    opacity: retrying ? 0.5 : 1,
+                  },
+                },
+                retrying ? '检测中…' : '重新检测',
+              ),
+            )
+          : h(
+              'p',
+              {
+                style: {
+                  margin: '0 0 16px',
+                  padding: '8px 10px',
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  borderRadius: 6,
+                  background: 'var(--dsh-color-warning-bg, rgba(255,193,7,0.12))',
+                  border: '1px solid var(--dsh-color-warning-border, rgba(255,193,7,0.35))',
+                },
+              },
+              '启用本插件后，请在 Wall Harness Desk「设置 → 云端」关闭「上报在线会话」：',
+              '客户端与本插件都会发 LOGIN / 心跳 / CLOSE，同时开会把同一台机器算成两条在线会话。',
+              '该开关与「发送匿名使用遥测」相互独立，关闭它不影响 /api/v1/track 埋点。',
+            )
+
       return h(
         'div',
         { style: { padding: '4px 0 16px', maxWidth: 620 } },
@@ -737,24 +823,7 @@ window.__ModuleLoader__.load({
           '所有修改保存后立即生效，无需重启 DSH。',
         ),
         readOnlyNotice,
-        // 跨 tab 的共存提醒：插件与客户端都会发会话上报，同时开会把同一台机器算成两条会话
-        h(
-          'p',
-          {
-            style: {
-              margin: '0 0 16px',
-              padding: '8px 10px',
-              fontSize: 12,
-              lineHeight: 1.6,
-              borderRadius: 6,
-              background: 'var(--dsh-color-warning-bg, rgba(255,193,7,0.12))',
-              border: '1px solid var(--dsh-color-warning-border, rgba(255,193,7,0.35))',
-            },
-          },
-          '启用本插件后，请在 Wall Harness Desk「设置 → 云端」关闭「上报在线会话」：',
-          '客户端与本插件都会发 LOGIN / 心跳 / CLOSE，同时开会把同一台机器算成两条在线会话。',
-          '该开关与「发送匿名使用遥测」相互独立，关闭它不影响 /api/v1/track 埋点。',
-        ),
+        coexistNotice,
         // 标签栏：把原本很长的单页拆成三栏
         h(
           'div',

@@ -330,6 +330,68 @@ test('配置桥不可用时渲染错误提示而不是崩溃', async () => {
   assert.match(text, /仅允许本机访问/)
 })
 
+test('被客户端上报挡住时渲染阻塞提示，「重新检测」会打 coexist-retry', async () => {
+  const blocked = describeResponse()
+  blocked.runtime = {
+    coexist: {
+      blocked: true,
+      reason: 'client-report-on',
+      clientInstalled: true,
+      clientPath: 'C:\\Users\\tester\\AppData\\Roaming\\com.deepseek.harnessdesk\\cloud.json',
+      clientBaseUrl: 'http://127.0.0.1:8080',
+      clientSessionReportEnabled: true,
+      sameBackend: true,
+      message: '检测到 Wall Harness Desk 正在向同一后端上报在线会话。本插件已暂停上报。',
+    },
+  }
+  const { exports, mount, calls } = loadBundle((url) =>
+    url.endsWith('/coexist-retry')
+      ? jsonOk({ ok: true, coexist: { ...blocked.runtime.coexist, blocked: false } })
+      : jsonOk(blocked),
+  )
+  const view = mount(exports.ClientInfoSection)
+  await view.flushEffects()
+
+  const text = collectText(view.tree).join('')
+  assert.match(text, /本插件已暂停上报/)
+  assert.match(text, /同一后端只能有一路上报/)
+  assert.match(text, /close\.json|cloud\.json/)
+
+  const retry = findButton(view.tree, '重新检测')
+  assert.ok(retry, '应提供「重新检测」按钮')
+  await retry.props.onClick()
+  await view.flushEffects()
+
+  assert.ok(
+    calls.some((call) => call.url.endsWith('/coexist-retry')),
+    '点击后应调用 coexist-retry',
+  )
+})
+
+test('未被挡住时显示常驻提醒而不是阻塞块', async () => {
+  const payload = describeResponse()
+  payload.runtime = {
+    coexist: {
+      blocked: false,
+      reason: 'client-report-off',
+      clientInstalled: true,
+      clientPath: 'C:\\cloud.json',
+      clientBaseUrl: 'http://127.0.0.1:8080',
+      clientSessionReportEnabled: false,
+      sameBackend: true,
+      message: '客户端会话上报已关闭，本插件可正常上报',
+    },
+  }
+  const { exports, mount } = loadBundle(() => jsonOk(payload))
+  const view = mount(exports.ClientInfoSection)
+  await view.flushEffects()
+
+  const text = collectText(view.tree).join('')
+  assert.match(text, /关闭「上报在线会话」/)
+  assert.doesNotMatch(text, /本插件已暂停上报/)
+  assert.equal(findButton(view.tree, '重新检测'), undefined)
+})
+
 test('NotifyPanel 可独立渲染，改动后重渲染 Hook 数量稳定', async () => {
   const { exports, mount } = loadBundle(() => jsonOk({ ok: true }))
   const view = mount(exports.NotifyPanel, {

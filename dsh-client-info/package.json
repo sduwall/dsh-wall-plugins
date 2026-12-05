@@ -1,6 +1,6 @@
 {
   "name": "dsh-client-info",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DSH 插件：在客户端会话生命周期内（登录/心跳/关闭）上报客户端信息到 dsh-manager 服务端",
   "license": "MIT",
   "author": "sduwall",
@@ -81,6 +81,6 @@
     "@deepseek-ai/dsh-settings": "~0.1.0-rc.8"
   },
   "scripts": {
-    "test": "node tests/report-client.test.mjs && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs"
+    "test": "node tests/report-client.test.mjs && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs && node tests/desk-coexist.test.mjs && node tests/client-bundle.test.mjs && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs"
   }
 }

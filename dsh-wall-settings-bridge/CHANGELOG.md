@@ -2,6 +2,12 @@
 
 本包遵循 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)。
 
+## 0.1.1
+
+- `registerConfigBridge` 新增可选 `describeExtras()`：返回值以 `runtime` 字段随
+  `POST <prefix>/describe` 一并返回，供插件把「运行时状态」与「配置视图」分开传给设置页
+  （首个使用者是 `dsh-client-info` 的「与客户端上报冲突」提示）。不传该选项时响应与 0.1.0 完全一致。
+
 ## 0.1.0
 
 首个版本，从 `dsh-client-info` 的 `settings-bridge.js` 与 `dsh-wall-notifier` 的 `ui-server.js` 中抽出。

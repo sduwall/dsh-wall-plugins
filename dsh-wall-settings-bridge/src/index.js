@@ -342,6 +342,7 @@ export function createPresenceHandler(options) {
  *   probe?: () => Promise<object>,
  *   notifyTest?: () => Promise<object>,
  *   presence?: { attach: (id: number) => void, detach: (id: number) => void, keepAliveMs?: number },
+ *   describeExtras?: () => object | Promise<object>,
  * }} options
  * @returns {() => void} 反注册函数
  */
@@ -363,7 +364,16 @@ export function registerConfigBridge(ctx, options) {
     // redactSecrets 必须为 true：这是凭据不出网的边界。
     const descriptor = readDescriptor(settings)
     if (descriptor === undefined) return unregistered(res)
-    sendJson(res, 200, { ok: true, value: toWireView(descriptor), writable: settings.writable })
+    // runtime：插件自己的运行时状态（如「与客户端上报冲突」），
+    // 与配置视图分开，前端不必从中挑字段。
+    const runtime =
+      typeof options.describeExtras === 'function' ? await options.describeExtras() : undefined
+    sendJson(res, 200, {
+      ok: true,
+      value: toWireView(descriptor),
+      writable: settings.writable,
+      ...(runtime === undefined ? {} : { runtime }),
+    })
   }))
 
   routes.register(`${options.prefix}/mutate`, guard(async (req, res, settings) => {

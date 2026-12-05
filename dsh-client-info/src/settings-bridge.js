@@ -53,6 +53,7 @@ export function locateDescriptor(settings, settingsKey) {
  *   probe?: () => Promise<object>,
  *   notifyTest?: () => Promise<object>,
  *   presence?: { attach: (id: number) => void, detach: (id: number) => void },
+ *   describeExtras?: () => object | Promise<object>,
  *   settingsKey?: () => string,
  * }} [hooks]
  * @returns {() => void} 反注册函数
@@ -64,6 +65,8 @@ export function registerBridgeRoutes(ctx, hooks = {}) {
     settingsKey: hooks.settingsKey,
     probe: hooks.probe,
     notifyTest: hooks.notifyTest,
+    // 「与客户端上报冲突」这类运行时状态，随 describe 一起回给设置页
+    describeExtras: hooks.describeExtras,
     presence:
       hooks.presence === undefined
         ? undefined

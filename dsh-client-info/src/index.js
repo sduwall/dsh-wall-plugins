@@ -3,7 +3,7 @@ import Schema from '@deepseek-ai/schemastery'
 // 用命名空间导入：0.2.x 删除了 installSettingsSection 导出，静态具名导入会在
 // 模块链接期直接报错；命名空间导入则只在真正调用时才取该符号。
 import * as dshSettings from '@deepseek-ai/dsh-settings'
-import { registerBridgeRoutes } from './settings-bridge.js'
+import { BRIDGE_PREFIX, registerBridgeRoutes } from './settings-bridge.js'
 import {
   ReportClient,
   detectNetworkIdentity,
@@ -12,6 +12,8 @@ import {
 } from './report-client.js'
 import { EventNotifier } from './notifier.js'
 import { PresenceTracker } from './presence.js'
+import { checkDeskConflict } from './desk-coexist.js'
+import { isLoopbackRequest, sendJson } from '@sduwall/dsh-wall-settings-bridge'
 
 const require = createRequire(import.meta.url)
 
@@ -257,6 +259,22 @@ export async function apply(ctx, config) {
 
   /** 当前会话状态：null 表示未在上报 */
   let session = null
+  /**
+   * 与 Wall Harness Desk 客户端上报的互斥状态（见 `desk-coexist.js`）。
+   * 只在「同一后端 + 客户端会话上报开着」时 `blocked=true`，此时不建会话。
+   */
+  let coexist = {
+    blocked: false,
+    reason: 'unchecked',
+    clientInstalled: false,
+    clientPath: '',
+    clientBaseUrl: '',
+    clientSessionReportEnabled: false,
+    sameBackend: false,
+    message: '尚未检测',
+  }
+  /** 上一次记录过的互斥原因，用于避免心跳周期里刷屏 */
+  let loggedCoexistReason = ''
   /** 上一次生效的配置快照，用于判断变更类型 */
   let applied = null
   /** 串行化启停，避免热更新与卸载并发交叉 */
@@ -349,6 +367,45 @@ export async function apply(ctx, config) {
     return ctx.get('settings')?.documentPath ?? '$DSH_HOME/settings.yaml'
   }
 
+  /**
+   * 检测客户端上报是否与本插件抢同一后端，并更新 `coexist`。
+   *
+   * <p>只读客户端的 `cloud.json`（`baseUrl` + `sessionReportEnabled`），不读凭据。
+   * 判定失败一律 fail-open：读不懂新版配置时允许共存，不要让上报彻底停摆。
+   */
+  function refreshCoexist(current) {
+    coexist = checkDeskConflict({
+      serverUrl: current?.serverUrl,
+      // 逃生阀：`DSH_CLIENT_INFO_DESK_GUARD=off` 时不做互斥（测试/特殊部署）
+      disabled: process.env.DSH_CLIENT_INFO_DESK_GUARD === 'off',
+    })
+    if (coexist.reason !== loggedCoexistReason) {
+      loggedCoexistReason = coexist.reason
+      if (coexist.blocked) {
+        ctx.logger.warn(`[dsh-client-info] ${coexist.message}`)
+      } else if (coexist.reason === 'client-report-off') {
+        ctx.logger.info(`[dsh-client-info] ${coexist.message}`)
+      }
+    }
+    return coexist
+  }
+
+  /** 互斥状态作为 describe 的 `runtime` 回给设置页（每次带上实时检测结果） */
+  function coexistRuntime() {
+    refreshCoexist(source())
+    // 客户端在我们运行期间被打开上报：这次刷新顺便收敛会话，不必等下一次心跳
+    if (coexist.blocked && session !== null) {
+      queue = queue
+        .then(async () => {
+          if (session === null) return
+          ctx.logger.warn('[dsh-client-info] 客户端已接管会话上报，停止本插件上报')
+          await stop()
+        })
+        .catch((error) => ctx.logger.warn(`[dsh-client-info] 停止上报失败：${error.message}`))
+    }
+    return { coexist }
+  }
+
   /** 把配置里与上报身份相关的字段整理成 identity */
   async function buildIdentity(current) {
     const { clientId } = await resolveClientId(stateDir, current.clientId, {
@@ -372,6 +429,11 @@ export async function apply(ctx, config) {
   async function start(current) {
     if (!current.enabled) {
       ctx.logger.info('[dsh-client-info] 已通过 enabled=false 关闭上报')
+      return
+    }
+    // 与 Wall Harness Desk 客户端互斥：同一后端只能有一路上报，否则同机双会话
+    if (refreshCoexist(current).blocked) {
+      // 已在这里打过 WARN；不再建会话，也不发失败通知（这是配置冲突而非故障）
       return
     }
     const identity = await buildIdentity(current)
@@ -430,6 +492,17 @@ export async function apply(ctx, config) {
       // 用 IIFE 而不是把 async 回调交给 timer：心跳结果要触发通知，
       // 但绝不能让定时器等待发送完成（发信是慢 IO，等下去会让心跳节奏失真）
       void (async () => {
+        // 客户端可能在我们运行期间被打开上报：每个心跳周期复查一次互斥状态
+        if (refreshCoexist(source()).blocked) {
+          queue = queue
+            .then(async () => {
+              if (session !== active) return
+              ctx.logger.warn('[dsh-client-info] 客户端已接管会话上报，停止本插件上报')
+              await stop()
+            })
+            .catch((error) => ctx.logger.warn(`[dsh-client-info] 停止上报失败：${error.message}`))
+          return
+        }
         const onlineDuration = active.reportOnlineDuration ? onlineDurationSeconds(loginTime) : 0
         const result = await client.sendDetailed('HEARTBEAT', { onlineDuration })
         void notifier.report({
@@ -642,8 +715,41 @@ export async function apply(ctx, config) {
           attach: (id) => presence.attach(id),
           detach: (id) => presence.detach(id),
         },
+        // 互斥状态随 describe 回给设置页：前端据此显示「已被客户端挡住」的提示
+        describeExtras: () => coexistRuntime(),
       }),
     )
+    // 「重新检测」：用户在客户端关掉会话上报后点一下，立刻重新对账并建会话，
+    // 不必等下一次心跳或重启 DSH。单独注册（共享桥没有这个语义）。
+    wctx.effect(() => {
+      const dispose = wctx.webServer.register({
+        kind: 'exact',
+        path: `${BRIDGE_PREFIX}/coexist-retry`,
+        handler: async (req, res) => {
+          if (!isLoopbackRequest(req)) {
+            return sendJson(res, 403, { ok: false, code: 'forbidden', message: '仅允许本机访问' })
+          }
+          if (req.method !== 'POST') {
+            return sendJson(res, 405, {
+              ok: false,
+              code: 'method-not-allowed',
+              message: '仅支持 POST',
+            })
+          }
+          const run = queue.then(async () => {
+            const current = source()
+            refreshCoexist(current)
+            await reconcile(current)
+          })
+          queue = run.catch((error) => {
+            ctx.logger.warn(`[dsh-client-info] 重新检测失败：${error.message}`)
+          })
+          await queue
+          sendJson(res, 200, { ok: !coexist.blocked, coexist })
+        },
+      })
+      return typeof dispose === 'function' ? dispose : undefined
+    })
   })
 
   // 没有 settings 服务时上面的注入回调不会触发 onChange，这里兜底启动一次

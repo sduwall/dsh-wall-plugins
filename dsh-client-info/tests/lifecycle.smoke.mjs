@@ -12,6 +12,13 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as plugin from '../src/index.js'
 
 /**
+ * 关掉「与 Wall Harness Desk 客户端互斥」检测：本机若真的装了客户端且开着会话上报，
+ * 插件会按设计暂停上报，让冒烟测试变成环境依赖。互斥逻辑本身由
+ * `tests/desk-coexist.test.mjs` 与渲染用例覆盖，这里只测上报生命周期。
+ */
+process.env.DSH_CLIENT_INFO_DESK_GUARD = 'off'
+
+/**
  * 用真实 Config schema 校验输入，但返回解包后的普通对象。
  * 0.1.7+/0.2.x 的 Config 字段是 volatile 包装；cordis 在 root.plugin() 时会
  * 再校验一次，包装对象通不过校验，所以测试侧要先解包再交给宿主。

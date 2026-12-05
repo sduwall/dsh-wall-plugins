@@ -9,6 +9,18 @@
   dsh-settings `>=0.2.1-rc.5 <0.2.4` 范围内全部 17 个已发布版本，经 dsh-plugins 仓共享
   验证器（`pnpm verify:env`）真机安装 + import + 契约探测通过。
 
+## 0.1.2
+
+- **与 Wall Harness Desk 客户端强制互斥**：启动与每次心跳前读取客户端 `cloud.json`
+  （只取 `baseUrl` / `sessionReportEnabled`），同后端且客户端会话上报开启时暂停上报，
+  避免同机出现两条在线会话；读不到配置、后端不同、解析失败都不阻塞（fail-open）。
+- 新增 `POST /api/dsh-client-info/coexist-retry`：客户端关掉上报后点「重新检测」即刻建会话，
+  不必重启 DSH；运行期客户端打开上报时，下一次心跳或打开设置页即自动收敛为下线。
+- 设置页顶部提示改为动态：冲突时红色阻塞块（含客户端配置路径、冲突后端、操作指引），
+  否则保留黄色常驻提醒。
+- 依赖 `@sduwall/dsh-wall-settings-bridge@^0.1.1` 的 `describeExtras` 传递运行时状态。
+- 新增 `tests/desk-coexist.test.mjs`（16 条）与两条渲染回归（阻塞块 + 常驻提醒）。
+
 ## 0.1.1
 
 - 设置桥改为依赖共享包 `@sduwall/dsh-wall-settings-bridge`：`src/settings-bridge.js` 只剩

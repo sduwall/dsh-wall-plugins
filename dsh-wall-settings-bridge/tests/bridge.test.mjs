@@ -215,6 +215,34 @@ settingsAvailable = true
 const probeRes = json(await call('/api/demo/probe'))
 ok(probeRes.ok === true && probed === 1, 'probe 应调用钩子')
 
+// ---- describeExtras：运行时状态随 describe 回传（0.1.1） ----
+{
+  const extrasHandlers = new Map()
+  const extrasCtx = {
+    webServer: {
+      register: ({ path, handler }) => {
+        extrasHandlers.set(path, handler)
+        return () => extrasHandlers.delete(path)
+      },
+    },
+    get: (name) => (name === 'settings' && memSettings ? memSettings : undefined),
+  }
+  const extrasDispose = registerConfigBridge(extrasCtx, {
+    prefix: '/api/extras',
+    namespace: 'demo',
+    describeExtras: async () => ({ coexist: { blocked: true } }),
+  })
+  const res = capture()
+  await extrasHandlers.get('/api/extras/describe')({
+    method: 'POST',
+    socket: { remoteAddress: '127.0.0.1' },
+  }, res)
+  const body = JSON.parse(String(res._buf))
+  ok(body.ok === true && body.runtime?.coexist?.blocked === true, 'describeExtras 应出现在 runtime 字段')
+  ok(body.value !== undefined, '配置视图不受 runtime 影响')
+  extrasDispose()
+}
+
 dispose()
 ok(handlers.size === 0, 'dispose 应注销全部路由')
 
