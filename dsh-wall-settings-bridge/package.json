@@ -1,6 +1,6 @@
 {
   "name": "@sduwall/dsh-wall-settings-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DSH 插件共用的设置桥：回环校验、JSON 收发、密钥脱敏、settings describe/mutate 路由、SSE 在线连接",
   "license": "MIT",
   "author": "sduwall",
@@ -41,8 +41,12 @@
   },
   "dsh": {
     "compatibility": {
-      "note": "本包不含 Cordis 插件入口，只提供宿主内可复用的路由/脱敏工具；由调用方插件决定所需 DSH 版本。",
-      "dsh": ">=0.1.2-alpha"
+      "baselineDsh": "0.2.2-rc.5",
+      "dsh": ">=0.2.2-rc.5 <0.3.0",
+      "verifiedDshVersions": [
+        "0.2.2-rc.5"
+      ],
+      "note": "本包不含 Cordis 插件入口，只提供宿主内可复用的路由/脱敏工具；基线随生态统一为 0.2.2-rc.5（cordis ~4.1.0、dsh-settings 0.2.2-rc.5）。高于基线的版本由调用方插件各自用 scripts/verify-dsh-env.mjs 真机验证。"
     }
   }
 }

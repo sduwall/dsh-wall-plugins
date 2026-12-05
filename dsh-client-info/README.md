@@ -315,23 +315,31 @@ dsh plugin --profile <profile> add ./dsh-client-info
 
 ### 依赖版本兼容性（已真机验证）
 
-宿主需提供 `cordis` 与 `@deepseek-ai/dsh-settings`，声明范围为：
+宿主需提供 `cordis` 与 `@deepseek-ai/dsh-settings`：
 
-| 依赖 | 声明范围 | 真机验证过的版本 |
+| 依赖 | 声明范围 | 说明 |
 | --- | --- | --- |
-| `@deepseek-ai/cordis` | `^4.0.5 \|\| ^4.1.0 \|\| ^4.2.0-alpha.2` | 4.0.5 / 4.0.6-alpha.1 / 4.0.6-alpha.2 / 4.1.0 / 4.2.0-alpha.1 / 4.2.0-alpha.2 |
-| `@deepseek-ai/dsh-settings` | `>=0.2.1-rc.5 <0.2.4` | 0.2.1-rc.5 / 0.2.2-alpha.2 / 0.2.2-alpha.3 / 0.2.2-rc.1~5 / 0.2.3-alpha.1~3 |
+| `@deepseek-ai/dsh`（宿主） | `>=0.2.2-rc.5 <0.3.0` | 基线 `0.2.2-rc.5`；更高版本须真机验证后再登记 |
+| `@deepseek-ai/cordis` | `^4.1.0` | 基线锁定 `~4.1.0`，已实测 4.1.0 / 4.2.0-alpha.1~3 |
+| `@deepseek-ai/dsh-settings` | `>=0.2.2-rc.5 <0.3.0` | 已实测 0.2.2-rc.5 / 0.2.3-alpha.1~3，均为 `volatile-config` 世代、契约一致 |
 
-范围内全部 17 个已发布版本均由 dsh-plugins 仓的共享验证器真机安装、动态 import 并核对契约指纹通过，
-结果记在 `package.json` 的 `dsh.compatibility`。复检命令（在 dsh-plugins 仓根执行）：
+`0.2.2-rc.5` 是**统一初始基线**（该版本锁定 cordis `~4.1.0`、cordis-plugin-loader `~1.1.0`、
+dsh-settings 与其余 `@deepseek-ai/dsh-*` 均 `0.2.2-rc.5`、schemastery `~3.19.0`）。
+`package.json` 的 `verifiedDshVersions` **只登记做过插件级真机验证的宿主版本**，当前只有基线本身；
+验证器另外负责「peer 范围内每个已发布版本的契约探测」，两者不是一回事。
+
+本仓自带共享验证器，会把声明范围内的每个已发布版本真实 `npm install` 到缓存目录再 import、
+核对契约指纹（本次 2026-12-05 全量跑通 8 个包共 32 个版本）：
 
 ```bash
-pnpm verify:env        # 增量；命中 dsh-check-env/ 缓存
-pnpm verify:env:all    # 全量重验
+node scripts/verify-dsh-env.mjs            # 增量，命中 dsh-check-env/ 缓存
+node scripts/verify-dsh-env.mjs --all      # 忽略缓存，全量重验
+# 复用别的仓已有的缓存（避免重复下载）
+DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 ```
 
-`dsh-check-env/` 是各插件共用的本地验证缓存，已加入 `.gitignore`，不进版本库。
-详见 dsh-plugins 仓根 `scripts/verify-dsh-env.mjs`。
+`dsh-check-env/` 是验证缓存，已加入 `.gitignore`，不进版本库。宿主升到比基线更高的版本时：
+先跑上面命令确认绿，再把该版本补进 `verifiedDshVersions` —— 不要手写「已验证」。
 
 ## 配置
 

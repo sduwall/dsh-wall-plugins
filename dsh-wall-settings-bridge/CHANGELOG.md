@@ -2,6 +2,12 @@
 
 本包遵循 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)。
 
+## 0.1.2
+
+- `dsh.compatibility` 随生态统一到基线 `0.2.2-rc.5`：新增 `baselineDsh` /
+  `dsh: ">=0.2.2-rc.5 <0.3.0"` / `verifiedDshVersions: ["0.2.2-rc.5"]`，替换旧的
+  `>=0.1.2-alpha` 写法。本包仍无 Cordis 入口，接口未变。
+
 ## 0.1.1
 
 - `registerConfigBridge` 新增可选 `describeExtras()`：返回值以 `runtime` 字段随

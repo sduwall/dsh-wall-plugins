@@ -8,3 +8,5 @@ coverage/
 !.env.example
 .workbuddy/
 *.tgz
+# 共享真机验证缓存（scripts/verify-dsh-env.mjs 默认落这里）
+dsh-check-env/

@@ -94,7 +94,14 @@ The bundled patch disables the base profile's `session-telemetry-otel` row (the 
 
 ## Compatibility
 
-This fork (0.3.0) supports **DeepSeek Harness 0.2.2-rc.5** (and 0.1.7-rc.2 / 0.2.0-rc.2). The telemetry seam API (`SessionTelemetryBackend` / `Coordinator` / `Sink` / `SharingStatus`) is signature-compatible across these versions; peer dependencies are declared as `>=0.1.7-rc.2`. The session and telemetry SDKs are peer dependencies supplied by the same Harness installation. Install through `dsh plugin`; do not install an older telemetry SDK alongside a newer host.
+This fork (0.3.1) targets **DeepSeek Harness 0.2.2-rc.5** as its baseline: peers are declared as
+`cordis ^4.1.0` and `dsh-llm` / `dsh-session` / `dsh-session-telemetry` `>=0.2.2-rc.5 <0.3.0`.
+`0.2.2-rc.5` is the monorepo-wide initial baseline (cordis `~4.1.0`, every `@deepseek-ai/dsh-*`
+pinned to `0.2.2-rc.5`). Versions above the baseline must be verified on a real machine with
+`scripts/verify-dsh-env.mjs` from the repo root before being registered in
+`dsh.compatibility.verifiedDshVersions`; 0.1.7 / 0.2.0 are no longer in the declared range.
+The session and telemetry SDKs are peer dependencies supplied by the same Harness installation.
+Install through `dsh plugin`; do not install an older telemetry SDK alongside a newer host.
 
 Upgrading from 0.1.x removes the pinned telemetry 0.1.0-rc.6 dependency that could break session creation or restoration with `session.events is not iterable`. Restart Harness after upgrading. Other Harness versions are not covered by the compatibility checks.
 
@@ -139,10 +146,11 @@ Correlation attributes use this package's own vocabulary (`dsh.turn_idx`, `dsh.s
 
 ```sh
 npm run check   # biome + typecheck + vitest (unit & seam integration) + build
-npm run test:install -- /path/to/stock-dsh-install
+npm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
 ```
 
-The installation smoke test requires a separate stock `@deepseek-ai/dsh@0.1.7-rc.2` installation. It installs and reinstalls the packed plugin in a temporary profile, checks FULL-mode activation and session creation/reopening, and uses only a local mock collector. It does not send prompts or contact a real Langfuse project.
+`dsh:live` 需要先 `cp .env.example .env` 并填好 Langfuse 配置；它只负责把 `.env` 注入环境变量后
+spawn 全局 `dsh`，宿主需自带 `@deepseek-ai/dsh@>=0.2.2-rc.5 <0.3.0` 与本插件声明的 peer 包。
 
 Tests cover config validation, the folding timeline, the transport (`Content-Length`, no `Transfer-Encoding`, retry/backoff), score pushes, and a full seam integration that drives a real `SessionTelemetryCoordinator` and asserts the wire payload.
 

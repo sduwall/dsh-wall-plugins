@@ -55,3 +55,9 @@ git tag dsh-<名字>@<version> && git push --tags
 ```
 
 发版前用真实宿主验证一遍加载与配置读写；`dsh.compatibility` 里记录的版本应当是验证过的那几个。
+
+**兼容基线**：四个包的 `dsh.compatibility.baselineDsh` 统一为 `0.2.2-rc.5`，`dsh` 范围为
+`>=0.2.2-rc.5 <0.3.0`。要让某个更高的宿主版本进入支持范围，先用仓根的真机验证器
+`node scripts/verify-dsh-env.mjs`（真实 npm 安装 + import + 契约探测，缓存 `dsh-check-env/`，
+可用 `DSH_CHECK_ENV_DIR` 复用别的仓已有缓存）跑绿，再把版本补进 `verifiedDshVersions`；
+验证器报 `UNAVAILABLE` 的版本是上游发布不完整，不能当已验证。

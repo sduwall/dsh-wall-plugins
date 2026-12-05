@@ -91,7 +91,13 @@ npm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 
 
 ## 兼容性
 
-本 fork（0.3.0）支持 **DeepSeek Harness 0.2.2-rc.5**（同时兼容 0.1.7-rc.2 / 0.2.0-rc.2）。遥测 seam API 在这些版本间签名一致，peer 依赖声明为 `>=0.1.7-rc.2`。会话及遥测 SDK 由同一套 Harness 安装提供，使用 `dsh plugin` 安装。
+本 fork（0.3.1）的兼容基线是 **DeepSeek Harness 0.2.2-rc.5**：peer 依赖声明为
+`cordis ^4.1.0` 与 `dsh-llm` / `dsh-session` / `dsh-session-telemetry` `>=0.2.2-rc.5 <0.3.0`。
+会话及遥测 SDK 由同一套 Harness 安装提供，使用 `dsh plugin` 安装。
+
+`0.2.2-rc.5` 是仓内统一初始基线（该版本锁定 cordis `~4.1.0`、各 `@deepseek-ai/dsh-*` 精确 `0.2.2-rc.5`）。
+比基线更高的版本先用仓根 `scripts/verify-dsh-env.mjs` 真机验证，通过后再补进
+`dsh.compatibility.verifiedDshVersions`；旧版 0.1.7/0.2.0 不再在声明范围内。
 
 从 0.1.x 升级后，将移除固定的遥测 0.1.0-rc.6 依赖，解决创建或恢复会话时的 `session.events is not iterable`。升级后需重启 Harness。其他 Harness 版本尚未纳入兼容性验证。
 
@@ -136,10 +142,11 @@ npm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 
 
 ```sh
 npm run check   # biome + typecheck + vitest（单测 & seam 集成）+ 构建
-npm run test:install -- /path/to/stock-dsh-install
+npm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
 ```
 
-安装冒烟测试需要一套独立的官方 `@deepseek-ai/dsh@0.1.7-rc.2` 安装。脚本在临时 profile 中安装并重复安装发布包，验证 FULL 模式加载及会话创建、重新打开，仅使用本地模拟收集端，不发送提示词、不连接真实 Langfuse 项目。
+`dsh:live` 需要先 `cp .env.example .env` 并填好 Langfuse 配置；它只负责把 `.env` 注入环境变量后
+spawn 全局 `dsh`，宿主需自带 `@deepseek-ai/dsh@>=0.2.2-rc.5 <0.3.0` 与本插件声明的 peer 包。
 
 测试覆盖配置校验、折叠时间线、传输（`Content-Length` 存在、无 `Transfer-Encoding`、重试/退避）、score 推送，以及驱动真实 `SessionTelemetryCoordinator` 的全链路 seam 集成。
 

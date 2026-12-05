@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-05
+
+### Changed
+- DSH compatibility baseline unified to `0.2.2-rc.5`: `dsh.compatibility` now declares
+  `baselineDsh` / `dsh: ">=0.2.2-rc.5 <0.3.0"` / `verifiedDshVersions: ["0.2.2-rc.5"]`
+  (the old `staticallyVerifiedVersions` list mixed DSH and cordis versions).
+- peerDependencies narrowed to `cordis ^4.1.0` and `dsh-llm` / `dsh-session` /
+  `dsh-session-telemetry` `>=0.2.2-rc.5 <0.3.0`; devDependencies (incl. `dsh-error`,
+  `dsh-command-feedback`, `dsh-invariants`) pinned to `0.2.2-rc.5`.
+
 ## [0.3.0] - 2026-11-25 (sduwall fork)
 
 ### Added

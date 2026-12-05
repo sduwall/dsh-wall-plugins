@@ -7,16 +7,17 @@ DSH 插件：把内网的**邮件**与**消息发送**接口包装成一种能�
 
 ## DSH 版本兼容
 
-本插件 **0.2.0+ 仅支持 DSH ≥ 0.1.2-alpha**（对应 `@deepseek-ai/dsh-settings` ≥ `0.1.2-alpha.2`）。
+本插件自 0.2.2 起跟随仓内统一基线：**DSH `>=0.2.2-rc.5 <0.3.0`**，配套
+`cordis ^4.1.0`、`cordis-plugin-loader ^1.1.0`、`dsh-settings` / `dsh-tools` / `dsh-host-webserver`
+`>=0.2.2-rc.5 <0.3.0`。
 
-- **旧版 DSH（≤ 0.1.1-rc.2）不兼容**：该版本线移除/重构了设置面板 API，旧插件一加载即报
-  `does not provide an export named 'installSettingsSection'`。
-- **已验证的版本范围**：`0.1.2-alpha.2`、`0.1.2-alpha.3/4/5`、`0.1.2-rc.1`、`0.1.3-alpha.2`、
-  `0.1.5-alpha.1/2`、`0.1.5-rc.1/2`、`0.1.6-alpha.1` 共 11 个已发布版本，设置 API 表面一致
-  （均为注入的 `ctx.settings.installSection(owner, ns, schema, entry, hooks)`）。
-- **校验方式**：发布前运行 `node scripts/verify-dsh-versions.mjs`，它会逐个拉取所有
-  `>= 0.1.2-alpha.2` 的已发布版本核对接口，任一不符即非零退出——可挡住「DSH 在中间版本又
-  悄悄改了设置 API」的回归。若未来 DSH 再改接口，脚本先报警，届时再升插件大版本。
+- `0.2.2-rc.5` 是**统一初始基线**：该版本锁定 cordis `~4.1.0`、loader `~1.1.0`、
+  各 `@deepseek-ai/dsh-*` 精确 `0.2.2-rc.5`、schemastery `~3.19.0`。
+- 基线之上（如 `0.2.3-alpha.*`）也能跑，但须先真机验证再登记，不要手写「已验证」。
+- **旧世代不再承诺**：0.1.x 那套 `installSettingsSection` 接口（`0.1.2-alpha.2`~`0.1.6-alpha.1`）
+  已退出 peer 范围，源码里对旧世代的探测兜底保留，但不再列为受支持版本。
+- **校验方式**：`node scripts/verify-dsh-env.mjs`（仓根 `scripts/`）把声明范围内每个已发布版本
+  真实装进缓存再 import + 契约探测；退出码 `0` 才算通过。
 
 如需在旧版 DSH 上运行，请锁定 `@sduwall/dsh-wall-notifier@0.1.0`。
 

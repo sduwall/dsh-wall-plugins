@@ -2,12 +2,16 @@
 
 本插件遵循 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)。
 
-## Unreleased
+## 0.1.3
 
-- 补齐开源元信息（author / repository / license / keywords / publishConfig）。
-- 新增 `dsh.compatibility`：cordis `^4.0.5 || ^4.1.0 || ^4.2.0-alpha.2` 与
-  dsh-settings `>=0.2.1-rc.5 <0.2.4` 范围内全部 17 个已发布版本，经 dsh-plugins 仓共享
-  验证器（`pnpm verify:env`）真机安装 + import + 契约探测通过。
+- **DSH 兼容基线统一到 `0.2.2-rc.5`**：`dsh.compatibility` 新增 `baselineDsh`，
+  `dsh` 收紧为 `>=0.2.2-rc.5 <0.3.0`；peer 依赖改为 cordis `^4.1.0`、
+  dsh-settings `>=0.2.2-rc.5 <0.3.0`；devDependencies 钉死 `0.2.2-rc.5`。
+- 修正 `verifiedDshVersions` 里的数据错误：此前误把 cordis 版本号（4.0.5~4.2.0-alpha.2）
+  当 DSH 宿主版本登记；现在该字段只登记做过插件级真机验证的宿主版本（当前仅基线）。
+- schemastery 升 `^3.19.0`（基线锁定的版本线）。
+- 兼容性复验改用仓内共享验证器 `scripts/verify-dsh-env.mjs`（真实安装 + import + 契约探测，
+  缓存 `dsh-check-env/`），本次 8 个包 32 个版本全部通过。
 
 ## 0.1.2
 
