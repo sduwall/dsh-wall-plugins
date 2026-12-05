@@ -16,7 +16,6 @@
  */
 
 import Schema from '@deepseek-ai/schemastery'
-import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { createAdapters } from './adapter.js'
 import { verifyContent, verifyDelivered } from './signature.js'
 import { defineNotifierTools } from './tools.js'
@@ -24,10 +23,10 @@ import { registerUi } from './ui-server.js'
 
 export const name = 'dsh-wall-notifier'
 
-/** 工具层依赖 `tools`；`settings` 可选，缺失时按组合层配置工作 */
+/** 工具层依赖 `tools`；`settings` 可选（DSH ≥ 0.1.2-alpha 才提供），缺失时按组合层配置工作 */
 export const inject = ['tools']
 
-const SETTINGS_NAMESPACE = settingsNamespace('dsh-wall-notifier')
+const SETTINGS_NAMESPACE = 'dsh-wall-notifier'
 
 /** 本插件注册的工具名，用于审批钩子识别自己的调用 */
 const TOOL_NAMES = new Set(['notify_email', 'notify_message'])
@@ -323,17 +322,26 @@ export async function apply(ctx, config) {
       .catch((error) => {
         ctx.logger.warn(`[dsh-wall-notifier] 应用配置失败：${errorText(error)}`)
       })
+    // 返回 queue，调用方（如 apply 里的首建）可 await，确保回调已串行进入队列
+    return queue
   }
 
-  installSettingsSection(ctx, SETTINGS_NAMESPACE, Config, config, {
-    setSource: (value) => {
-      source = value
-    },
-    onChange,
+  // 接入 settings：等 settings 服务就绪（DSH ≥ 0.1.2-alpha 提供）后再注册面板，
+  // 缺失时（headless / CLI）这段不执行，下面的 onChange() 兜底建一次适配器。
+  ctx.inject(['settings'], (sctx) => {
+    sctx.settings.installSection(sctx, SETTINGS_NAMESPACE, Config, config, {
+      setSource: (value) => {
+        source = value
+      },
+      onChange,
+    })
   })
 
-  // 没有 settings 服务时上面不会触发，这里兜底建一次
-  onChange()
+  // 没有 settings 服务时上面不会触发，这里兜底建一次。
+  // 用 await 等首建完成：保证 apply 返回时 ctx.dshWallNotifier 已可用，
+  // 消除「加载完成 → 首次异步重建」之间的 adapters === undefined 空窗
+  // （该空窗会让同步读取 channels/policy 直接抛「发送能力未启用」）。
+  await onChange()
 
   return async () => {
     closed = true

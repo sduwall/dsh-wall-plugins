@@ -62,6 +62,15 @@ async function boot(config, options = {}) {
           },
         }
       },
+      // 新 DSH（≥ 0.1.2-alpha）用注入的 settings 服务的 installSection 接入设置面板。
+      // 这里模拟它的行为：把当前配置喂给插件，并触发一次热更新回调。
+      // 注意 setSource 必须传「函数」——插件内部 rebuild() 会调用 source()，
+      // 真实 DSH 也是以 getter 形式回传配置（见 mcp-manager 的 setSource 契约）。
+      installSection(owner, ns, schema, entry, hooks) {
+        hooks.setSource(() => options.settings)
+        hooks.onChange?.()
+        return () => {}
+      },
     })
   }
 
