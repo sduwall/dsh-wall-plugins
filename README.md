@@ -1,10 +1,16 @@
 # dsh-wall-plugins
 
+[English](README.en.md) · 简体中文
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件集合。
 每个插件都是独立 npm 包，保留自己的 `package.json`、锁文件和构建脚本；根目录不引入 pnpm/npm workspace，
 避免不同插件的依赖解析互相干扰——因此每个插件都能单独安装、单独发版、单独打 tag。
 
 [MIT](./LICENSE) · Node.js ≥ 22 · 适配 DSH `0.2.2-rc.5` 起（统一初始基线）
+
+代码在 GitHub 与 Gitee 双平台等权维护：[GitHub](https://github.com/sduwall/dsh-wall-plugins) · [Gitee](https://gitee.com/sduwall/dsh-wall-plugins)。
 
 ## 插件
 
@@ -119,9 +125,13 @@ ln -s ../../dsh-wall-settings-bridge dsh-client-info/node_modules/@sduwall/dsh-w
 
 ## 远端与发布
 
+GitHub 与 Gitee 双平台等权维护（`origin` 指向 Gitee，`github` 指向 GitHub）：
+
 ```bash
-git remote add origin https://gitee.com/sduwall/dsh-wall-plugins.git
-git push -u origin main
+git remote add origin https://gitee.com/sduwall/dsh-wall-plugins.git   # 若尚未添加
+git remote add github git@github.com:sduwall/dsh-wall-plugins.git     # 若尚未添加
+git push origin main
+git push github main
 ```
 
 发布按插件单独进行：`cd dsh-<名字> && npm version <major|minor|patch> && npm publish`，

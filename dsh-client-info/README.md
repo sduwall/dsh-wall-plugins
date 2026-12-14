@@ -1,388 +1,288 @@
 # dsh-client-info
 
-DSH（DeepSeek Harness）插件：在客户端会话生命周期内将客户端信息上报到 **dsh-manager** 服务端，
-对接其三段式上报接口（LOGIN / HEARTBEAT / CLOSE）。
+English · [简体中文](README.zh.md)
 
-- **插件类型**：Cordis Bundle（npm 包）
-- **依赖**：`@deepseek-ai/cordis`、`@deepseek-ai/dsh-settings`（peer，由 DSH 运行时提供）、`@deepseek-ai/schemastery`
-- **运行环境**：Node.js ≥ 20（DSH 内置 Node ≥ 22）
-- **硬依赖服务**：`timer`（`inject: ['timer']`，由 `dsh-base` 组合包提供）
-- **可选服务**：`settings`（运行时改配置并热生效；缺失时按组合层配置工作）、
-  `dshHomePath`（定位兜底 clientId 落盘目录；缺失时回退 `~/.dsh`）、
-  `dshWallNotifier`（事件通知的发送能力，由 `dsh-wall-notifier` 插件提供；
-  缺失时只是不发通知，上报照常）
+A DSH (DeepSeek Harness) plugin that reports client information to the **dsh-manager** server during the client session lifecycle, integrating with its three-stage reporting API (LOGIN / HEARTBEAT / CLOSE).
 
-## 服务端契约
+- **Plugin type**: Cordis Bundle (npm package)
+- **Dependencies**: `@deepseek-ai/cordis`, `@deepseek-ai/dsh-settings` (peer, provided by the DSH runtime), `@deepseek-ai/schemastery`
+- **Runtime**: Node.js ≥ 20 (Node ≥ 22 bundled with DSH)
+- **Hard service dependency**: `timer` (`inject: ['timer']`, provided by the `dsh-base` bundle)
+- **Optional services**: `settings` (change configuration at runtime with hot reload; without it the plugin works with bundle-layer config), `dshHomePath` (locate the fallback clientId persistence directory; falls back to `~/.dsh` when absent), `dshWallNotifier` (event-notification sending provided by the `dsh-wall-notifier` plugin; when absent, notifications are simply skipped while reporting continues)
 
-对接 `dsh-manager-backend`，以其源码为准（`ReportController` / `ReportRequest` / `TokenAuthProvider`）：
+## Server Contract
+
+It integrates with `dsh-manager-backend`; the source of truth is the backend (`ReportController` / `ReportRequest` / `TokenAuthProvider`):
 
 ```
 POST /api/v1/client/session/report
 Content-Type: application/json;charset=UTF-8
-Authorization: Bearer <共享 token>
+Authorization: Bearer <shared token>
 ```
 
-三条**必须遵守**的硬约束，违反会被后端直接拒绝：
+Three hard constraints that **must** be followed; violating them is rejected directly by the backend:
 
-1. **鉴权是共享 Token**，走 `Authorization: Bearer <token>`，须与后端 `security.auth.token`
-   一致（默认 `dsh-manager-token-2026`）。不匹配返回 `40101`。
-   后端也提供 `POST /api/v1/auth/login`（用户名密码换取同一个 token），但 token 是固定静态值，
-   本插件直接配置即可，无需登录换取。
-2. **`clientId` 必须是硬件 MAC 地址**（后端 `MacUtils`），接受
-   `AA:BB:CC:DD:EE:FF` / `AA-BB-CC-DD-EE-FF` / `AABBCCDDEEFF` 三种格式。
-   其他形态（例如 UUID）一律 `40001`。
-3. **`apiKey` 不是鉴权凭据**，只是请求体里的审计字段（落库用于追溯），可以留空。
+1. **Authentication uses a shared Token** via `Authorization: Bearer <token>`, which must match the backend `security.auth.token` (default `dsh-manager-token-2026`). A mismatch returns `40101`. The backend also provides `POST /api/v1/auth/login` (username/password exchange for the same token), but the token is a fixed static value, so this plugin can be configured directly without a login exchange.
+2. **`clientId` must be a hardware MAC address** (backend `MacUtils`), accepting `AA:BB:CC:DD:EE:FF` / `AA-BB-CC-DD-EE-FF` / `AABBCCDDEEFF`. Any other form (e.g. a UUID) returns `40001`.
+3. **`apiKey` is not an authentication credential**; it is only an audit field in the request body (persisted for traceability) and may be left empty.
 
-响应一律 `HTTP 200` + `{ code, message, data }`，业务结果只看 `code`：
+Responses are always `HTTP 200` + `{ code, message, data }`; business results are determined solely by `code`:
 
-| code | 含义 | 插件行为 |
+| code | Meaning | Plugin behavior |
 | --- | --- | --- |
-| `0` | 成功 | 正常 |
-| `40001` | 参数校验失败 | **不重试**，WARN 并提示检查 MAC / userIp / clientVersion |
-| `40101` | 鉴权失败 | **不重试**，WARN 并提示核对 `security.auth.token` |
-| `40401` | 会话不存在 | 自动补发一次 `LOGIN` 重建会话后重试本次上报 |
-| `40402` | 模型不存在 | 与上报链路无关（模型管理接口），仅收录于常量表 |
-| `50001` | 服务端内部错误 | 指数退避重试（默认 3 次） |
+| `0` | Success | Normal |
+| `40001` | Parameter validation failed | **No retry**; WARN and prompt to check MAC / userIp / clientVersion |
+| `40101` | Authentication failed | **No retry**; WARN and prompt to verify `security.auth.token` |
+| `40401` | Session does not exist | Automatically resend one LOGIN to rebuild the session, then retry this report |
+| `40402` | Model does not exist | Unrelated to the reporting path (model management API); included only in the constant table |
+| `50001` | Internal server error | Exponential-backoff retry (default 3 attempts) |
 
-各上报类型的必填字段（后端分发层 + 各 Handler 校验）：
+Required fields per report type (backend dispatch layer + each handler validation):
 
-| 上报类型 | 触发时机 | 必填字段 |
+| Report type | Trigger | Required fields |
 | --- | --- | --- |
-| `LOGIN` | 插件激活（DSH 启动/登录） | `reportType`、`clientId`(MAC)、`loginTime`、`reportTime`、`userIp`、`clientVersion` |
-| `HEARTBEAT` | 周期心跳（默认 5 分钟） | 公共四项 + `clientVersion` |
-| `CLOSE` | 插件卸载（DSH 正常关闭） | 公共四项 + `closeTime` |
+| `LOGIN` | Plugin activation (DSH start/login) | `reportType`, `clientId` (MAC), `loginTime`, `reportTime`, `userIp`, `clientVersion` |
+| `HEARTBEAT` | Periodic heartbeat (default 5 minutes) | Common four fields + `clientVersion` |
+| `CLOSE` | Plugin unload (normal DSH shutdown) | Common four fields + `closeTime` |
 
-### 在线时长（onlineDuration）
+### Online Duration
 
-后端已改为**服务端计算**在线时长（`client.report.online-duration-source` 默认 `SERVER`）：
-LOGIN/HEARTBEAT 取 `reportTime - loginTime`，CLOSE 取 `closeTime - loginTime`，
-心跳超时兜底取 `lastHeartbeatTime - loginTime`。因此 `onlineDuration` 对客户端而言是
-**可选字段**，默认模式下上报值被忽略；仅后端切到 `CLIENT` 时才采用上报值。
-上报**负值**仍会被判 `40001`，故插件计算结果恒为非负。
+The backend now computes online duration **server-side** (`client.report.online-duration-source` defaults to `SERVER`): for LOGIN/HEARTBEAT it uses `reportTime - loginTime`; for CLOSE it uses `closeTime - loginTime`; the heartbeat-timeout fallback uses `lastHeartbeatTime - loginTime`. Therefore `onlineDuration` is an **optional field** for the client; in the default mode the reported value is ignored. It is used only when the backend switches to `CLIENT`. Reporting a **negative** value still yields `40001`, so the plugin always computes a non-negative result.
 
-插件用 `reportOnlineDuration`（默认 `true`）控制该字段取值：
-开启时上报真实计算值，关闭时固定上报 `0`。
+The plugin controls the field with `reportOnlineDuration` (default `true`): when enabled it reports the real computed value; when disabled it always reports `0`.
 
-时间字段统一为 `Asia/Shanghai` 时区的 `yyyy-MM-dd HH:mm:ss`（对齐后端 `@JsonFormat`）。
-`clientId + loginTime` 是会话唯一键（后端 `uk_client_login`），故 `loginTime` 在会话期内不变。
+Time fields use the `Asia/Shanghai` timezone in `yyyy-MM-dd HH:mm:ss` (aligned with the backend `@JsonFormat`). `clientId + loginTime` is the session unique key (backend `uk_client_login`), so `loginTime` stays fixed for the lifetime of a session.
 
-### 字段长度与截断
+### Field Length and Truncation
 
-按后端表结构（`sql/20260820/tables.sql`）在客户端先行截断，避免 MySQL 报错或静默截断：
-`clientId` 64、`apiKey` 128、`userId` 64、`userName` 128、`department` 128、`tenantId` 64、
-`userIp` 45、`clientVersion` 32 字符；`exceptionInfo` 按 UTF-8 字节截断到 8KB（不切断多字节字符）。
+Per the backend table schema (`sql/20260820/tables.sql`), values are truncated on the client before sending to avoid MySQL errors or silent truncation: `clientId` 64, `apiKey` 128, `userId` 64, `userName` 128, `department` 128, `tenantId` 64, `userIp` 45, `clientVersion` 32 characters; `exceptionInfo` is truncated to 8KB by UTF-8 bytes (without splitting a multibyte character).
 
-### clientId 的解析顺序
+### clientId Resolution Order
 
-1. 配置显式指定的 `clientId`（非法 MAC 会告警但**不静默改写**，便于发现配置错误）；
-2. 本机非回环 IPv4 网卡的 MAC —— 同时取该网卡的 IP 作为 `userIp`，保证两者语义一致；
-3. 探测不到可用 MAC（无网卡、全零 MAC 等）时生成 **locally-administered 伪 MAC**
-   并持久化到 `$DSH_HOME/dsh-client-info.json`，保证跨重启稳定。
+1. An explicit `clientId` configured by the user (an invalid MAC warns but is **not silently rewritten**, making configuration errors easy to spot);
+2. The MAC of the local non-loopback IPv4 network interface — the interface's IP is also used as `userIp` so the two stay semantically consistent;
+3. When no usable MAC can be detected (no network interface, all-zero MAC, etc.), generate a **locally-administered pseudo-MAC** and persist it to `$DSH_HOME/dsh-client-info.json` so it stays stable across restarts.
 
-真实 MAC **不落盘**（其本身已稳定），只有兜底伪 MAC 需要持久化。
+Real MACs are **not persisted** (they are already stable); only the fallback pseudo-MAC needs persistence.
 
-## 可靠性设计
+## Reliability Design
 
-### 不阻塞宿主生命周期
+### Not Blocking the Host Lifecycle
 
-LOGIN 刻意**不**被 `apply` await：`apply` 的返回值决定 Cordis fiber 何时算激活完成，
-若在此等待网络往返（含重试退避），服务端不可达时会把整个 DSH 启动阻塞满
-`requestTimeout × maxAttempts`。插件保留该 promise，仅在卸载上报 CLOSE 前 await 它，
-以保证后端先建会话、再收到关闭事件（避免 CLOSE 撞上 `40401`）。
-所有上报失败都被 `ReportClient.send` 内部吞掉并降级为 WARN，不会让插件加载失败。
+LOGIN is deliberately **not** awaited by `apply`: the return value of `apply` determines when the Cordis fiber is considered activated, and waiting on a network round-trip here (including retry backoff) would block the entire DSH startup for `requestTimeout × maxAttempts` when the server is unreachable. The plugin keeps the promise and only awaits it before reporting CLOSE on unload, ensuring the backend creates the session before receiving the close event (avoiding CLOSE hitting `40401`). All report failures are swallowed inside `ReportClient.send` and degraded to WARN; they never cause plugin load failure.
 
-### 重试与会话自愈
+### Retries and Session Self-Healing
 
-- 网络异常、超时、`HTTP` 非 2xx、`50001` 按指数退避重试（`retryBaseDelay × 2^(n-1)`）。
-- `40001` / `40101` 属请求本身不合法，重试无意义，立即失败并给出可执行提示。
-- `HEARTBEAT` / `CLOSE` 收到 `40401` 时补发 `LOGIN` 重建会话再重试。
-  后端默认开启 `client.report.tolerant-heartbeat-before-login`（心跳自动补建），
-  但该开关**可以关掉**，此时客户端自愈是整段会话数据不丢的唯一保障。
-  `LOGIN` 自身遇 `40401` 不递归补发，避免死循环。
+- Network errors, timeouts, non-2xx HTTP and `50001` are retried with exponential backoff (`retryBaseDelay × 2^(n-1)`).
+- `40001` / `40101` mean the request itself is invalid; retrying is pointless, so it fails immediately with actionable guidance.
+- On `40401` for HEARTBEAT / CLOSE, a LOGIN is resent to rebuild the session and the report is retried. The backend enables `client.report.tolerant-heartbeat-before-login` by default (auto-rebuild on heartbeat), but this switch **can be turned off**; in that case client-side self-healing is the only guarantee that session data is not lost.
+- LOGIN itself does not recursively resend on `40401`, avoiding an infinite loop.
 
-### CLOSE 的平台边界（Windows）
+### CLOSE Platform Boundary (Windows)
 
-`CLOSE` 依赖 Cordis 卸载回调，而 DSH 的进程级关闭挂在 `SIGTERM` / `SIGINT` 处理器上。
-在 **Windows 上 `SIGTERM` 不可捕获**：被 `taskkill` / 任务管理器结束时进程会立即消失，
-处理器不会运行，因此 `CLOSE` 不会发出（已实测确认，属平台限制而非插件缺陷）。
+`CLOSE` depends on the Cordis unload callback, while process-level DSH shutdown is hooked to `SIGTERM` / `SIGINT` handlers. On **Windows `SIGTERM` cannot be caught**: when the process is killed by `taskkill` / Task Manager it disappears immediately and the handlers do not run, so `CLOSE` is not sent (verified on a real machine; this is a platform limitation, not a plugin defect).
 
-- 会正常发出 `CLOSE`：插件被停用/重载（HMR、patch 变更）、DSH 在进程内主动关闭。
-- 不会发出 `CLOSE`：Windows 强制结束进程、崩溃、断电。
+- `CLOSE` is sent normally: plugin deactivation/reload (HMR, patch changes), in-process DSH shutdown.
+- `CLOSE` is not sent: forced process termination on Windows, crash, power loss.
 
-这类场景由服务端心跳超时（`client.report.timeout-threshold`，默认 15 分钟）兜底置 `TIMEOUT`。
-所以请**不要**把 `CLOSE` 当作会话结束的唯一信号，服务端仍需保留超时兜底。
+These cases are covered by the server-side heartbeat timeout (`client.report.timeout-threshold`, default 15 minutes) which marks the session TIMEOUT. So do **not** treat CLOSE as the only signal of session end; the server must retain the timeout fallback.
 
-### 会话生命周期：跟随宿主进程还是浏览器窗口
+### Session Lifecycle: Host Process vs Browser Window
 
-`CLOSE` 的触发时机取决于 `sessionScope`：
+When CLOSE is triggered depends on `sessionScope`:
 
-- **`host`（默认）**：会话跟随 DSH **宿主进程**。只要进程活着，会话就一直存在；
-  CLOSE 在宿主进程退出 / 插件被卸载时上报。这是最稳的语义，也兼容
-  **无 GUI 的命令行 / headless 部署**——那种环境下根本没有人打开浏览器，
-  若默认跟随窗口，会话将永远起不来。
-- **`window`**：会话跟随**浏览器页面窗口**。打开一个 DSH 页面标签页就 LOGIN 并起心跳，
-  **关掉该标签页即上报 CLOSE 并停心跳**，重新打开页面再 LOGIN。
+- **`host` (default)**: the session follows the DSH **host process**. As long as the process is alive the session exists; CLOSE is reported when the host exits or the plugin is unloaded. This is the most robust semantics and also works for **headless / command-line deployments without a GUI** — in that environment no one ever opens a browser, and a window-following default would mean sessions never start.
+- **`window`**: the session follows the **browser page window**. Opening a DSH page tab sends LOGIN and starts heartbeats; **closing that tab reports CLOSE and stops heartbeats**; reopening the page sends LOGIN again.
 
-> 浏览器版 DSH（GUI 跑在浏览器里）通常想要 `window` 语义：关掉标签页 = 用户离开，
-> 于是就应该发一条 `CLOSE`。这跟「每次对话消息是否发送」完全是两件事——
-> `window` 模式只控制**会话级**的 LOGIN/CLOSE 时机，与事件通知的开关互不影响。
+> Browser-based DSH (GUI running in a browser) usually wants `window` semantics: closing the tab means the user left, so a CLOSE should be sent. This is entirely separate from "whether each chat message is sent" — `window` mode only controls session-level LOGIN/CLOSE timing and does not affect event-notification toggles.
 
-**为什么用 SSE 长连接感知窗口，而不是让浏览器主动上报：**
+**Why an SSE long connection is used to sense the window instead of the browser actively reporting:**
 
-浏览器端的 `beforeunload` + `sendBeacon` 在以下场景**根本不会发出**：崩溃、被强杀、
-断网、系统休眠。而这些恰恰是最需要正确判定「用户已下线」的时刻。本插件改为
-**在宿主侧维持一条 SSE 长连接**（`GET /api/dsh-client-info/presence`）来感知窗口存活——
-连接由 TCP 层保活，标签页不论以何种方式消失，宿主侧响应流的 `close` 事件都会被触发，
-从而驱动下线判定。浏览器端 bundle 在加载时即建立连接，不依赖用户打开设置页。
+The browser `beforeunload` + `sendBeacon` approach simply does not fire in these scenarios: crash, forced kill, network loss, system sleep. Yet these are exactly the moments when "user went offline" must be determined correctly. Instead, this plugin maintains an SSE long connection **on the host side** (`GET /api/dsh-client-info/presence`) to sense window liveness; the connection is kept alive at the TCP layer, and no matter how a tab disappears, the host-side response stream `close` event fires, driving offline detection. The browser bundle establishes the connection on load and does not depend on the user opening the settings page.
 
-为吸收「刷新页面 = 断开再重连」，`window` 模式内置一段**宽限期**（`windowGraceSec`，默认 10 秒）：
-最后一个页面关闭后并不立刻判离线，宽限期内只要有新连接接入就取消下线判定，
-因此按一次 F5 不会产生一对多余的 CLOSE/LOGIN。多标签页场景下关掉其中一个也不算下线
-（引用计数 > 0 即视为仍在线）。
+To absorb "page refresh = disconnect then reconnect", `window` mode includes a grace period (`windowGraceSec`, default 10 seconds): after the last page closes it does not immediately judge offline; if a new connection arrives within the grace period the offline decision is cancelled, so pressing F5 does not produce a spurious CLOSE/LOGIN pair. Closing one tab in a multi-tab setup is also not offline (reference count > 0 means still online).
 
-在设置界面「上报参数」tab 里即可切换 `会话生命周期跟随` 与 `窗口宽限期（秒）`，
-保存后即时生效，无需重启。
+In the settings UI "Report parameters" tab you can switch `session lifecycle follows` and `window grace period (seconds)`; changes take effect immediately without restart.
 
-## 运行时可配置（推荐方式）
+## Runtime Configuration (Recommended)
 
-插件通过 DSH 的 `settings` 服务注册了 `dsh-client-info` 命名空间，因此
-**`serverUrl` / `token` 等全部配置项都可以在运行时修改并立即生效，无需重启 DSH**。
+The plugin registers the `dsh-client-info` namespace through DSH's `settings` service, so **all configuration items such as `serverUrl` / `token` can be changed at runtime and take effect immediately without restarting DSH**.
 
-编辑 `$DSH_HOME/settings.yaml`（默认 `~/.dsh/settings.yaml`）：
+Edit `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`):
 
 ```yaml
 dsh-client-info:
   serverUrl: http://your-dsh-manager:8080
-  token: dsh-manager-token-2026   # 后端 security.auth.token
+  token: dsh-manager-token-2026   # backend security.auth.token
   userName: zhangsan
-  department: 研发中心
+  department: R&D
   heartbeatInterval: 300
 ```
 
-保存后 `dsh-settings-file` 会监听文档变更并热发布，插件随即按新配置生效：
+After saving, `dsh-settings-file` watches the document and hot-publishes it; the plugin then applies the new configuration:
 
-- **改动 `enabled` / `serverUrl` / `token` / `clientId` / `heartbeatInterval`**：
-  这些字段决定会话身份与节奏，插件会**先 CLOSE 旧会话再 LOGIN 新会话**，
-  保证服务端不会残留一条永远在线的旧记录。
-- **改动其他字段**（用户信息、`requestTimeout`、`maxAttempts`、`retryBaseDelay`、
-  `reportOnClose`、`reportOnlineDuration`）：
-  **就地热更新，会话保持不变**，避免用户改一次姓名就在服务端多出一条会话。
+- **Changes to `enabled` / `serverUrl` / `token` / `clientId` / `heartbeatInterval`**: these determine session identity and cadence, so the plugin **CLOSEs the old session before LOGINing a new one**, ensuring no permanently-online stale record remains on the server.
+- **Changes to other fields** (user info, `requestTimeout`, `maxAttempts`, `retryBaseDelay`, `reportOnClose`, `reportOnlineDuration`): **hot-updated in place without changing the session**, so changing a name does not create an extra session on the server.
 
-配置分三层解析（后者覆盖前者）：Schema 默认值 → cordis 组合层（`cordis.patch.yml`）→
-`settings.yaml` 用户层。因此组合层适合放部署级默认值，用户层适合放随时可能变动的地址与凭据。
-用户层的写入同样走上面这份 `Config` Schema 校验：填了非法值（例如
-`heartbeatInterval: 1`）会被拒绝并保留上一个有效值，而不会让插件崩掉。
+Configuration is resolved in three layers (later overrides earlier): Schema defaults → cordis bundle layer (`cordis.patch.yml`) → user layer (`settings.yaml`). The bundle layer is therefore suitable for deployment-level defaults, while the user layer is for addresses and credentials that may change at any time. Writes to the user layer go through the same `Config` Schema validation: an invalid value (e.g. `heartbeatInterval: 1`) is rejected and the previous valid value is retained, so the plugin does not crash.
 
-> **也可以在设置界面里改。** 插件提供了独立的「设置 → 客户端上报」页面
-> （自建 loopback 配置桥，见下文「设置界面」），不必手动编辑 `settings.yaml`。
-> DSH 官方「插件配置」页只渲染 `dsh-host-apiproxy` 中 `WEB_SETTINGS_NAMESPACES`
-> 白名单内的命名空间，该白名单是包内硬编码常量，仓库外插件无法直接挂进去；
-> 本插件因此走自建路由桥接（与 DSH 社区插件同款做法），并在设置页里完成
-> 同样的 Schema 校验与热生效。
+> **You can also change it in the settings UI.** The plugin provides a dedicated "Settings → Client reporting" page (a self-built loopback config bridge; see "Settings UI" below), so editing `settings.yaml` manually is not required. DSH's official "plugin configuration" page only renders namespaces in the `WEB_SETTINGS_NAMESPACES` allowlist hardcoded in `dsh-host-apiproxy`; a plugin outside the repository cannot be added directly, so this plugin uses a self-built route bridge (the same approach as community DSH plugins) and performs the same Schema validation and hot reload inside the settings page.
 
-## 设置界面
+## Settings UI
 
-插件注册了 `settings.section` 一级页面「客户端上报」，入口在 DSH 设置面板的
-侧边导航（排在「模型」「Agent 预设」之后）。界面由浏览器端 bundle
-（`lib/client.js`）渲染，通过宿主自建的回环配置桥读写配置：
+The plugin registers a `settings.section` top-level page "Client reporting", with an entry in the DSH settings panel side navigation (after "Models" and "Agent presets"). The UI is rendered by the browser bundle (`lib/client.js`) and reads/writes configuration through a host-side self-built loopback config bridge:
 
-- 路由前缀 `/api/dsh-client-info`（`describe` / `mutate` / `probe` / `notify-test`，以及
-  `window` 模式下感知页面窗口存活的 SSE 长连接 `GET /presence`），
-  只接受本机回环来源（`127.0.0.1` / `::1`），绑定 `0.0.0.0` 的部署下
-  token 也不会暴露给局域网。
-- **凭据永不出网**：`token` / `apiKey` 走 `role('secret')`，`describe`
-  只返回「已配置 / 未配置」，原文只在宿主进程内用于上报。
-- 写入按字段 `set` / `unset`，带 `revision` 乐观锁，编辑文件与界面并发修改
-  不会被互相覆盖；校验失败与修订冲突返回 `ok:false`，界面保留草稿供修正。
-- 「测试连接」用**已保存**的配置由宿主发起一次真实 `LOGIN`，把后端业务码
-  原样交回界面（仅试一次，不等重试退避）。
-- 「已覆盖」徽标表示该字段来自用户层覆盖而非部署默认值；清空文本框并保存
-  即 `unset`，回落到部署层。
+- Route prefix `/api/dsh-client-info` (`describe` / `mutate` / `probe` / `notify-test`, plus the SSE long connection `GET /presence` for window liveness in `window` mode), accepting only local loopback origins (`127.0.0.1` / `::1`); even on a deployment bound to `0.0.0.0`, the token is not exposed to the LAN.
+- **Credentials never leave the machine**: `token` / `apiKey` use `role('secret')`; `describe` only returns "configured / not configured", and the plaintext is used inside the host process only for reporting.
+- Writes are field-level `set` / `unset` with an `revision` optimistic lock, so concurrent edits from the file and the UI do not overwrite each other; validation failures and revision conflicts return `ok:false`, and the UI keeps the draft for correction.
+- "Test connection" uses the **saved** configuration to perform one real LOGIN from the host, returning the backend business code verbatim to the UI (only one attempt, no retry backoff).
+- The "overridden" badge indicates that a field comes from the user layer rather than a deployment default; clearing a text box and saving issues `unset`, falling back to the bundle layer.
 
-保存后与 `settings.yaml` 走同一条热生效路径：改 `serverUrl` / `token` 等
-会话关键字段会先 `CLOSE` 再 `LOGIN`，改用户信息则就地热更新，不制造新会话。
+After saving, the same hot-reload path as `settings.yaml` applies: changing session-key fields such as `serverUrl` / `token` CLOSEs then LOGINs, while changing user info updates in place without creating a new session.
 
-> 限制：配置界面依赖本机浏览器访问 DSH 的 Web 服务（loopback 校验）。
-> 通过远程地址访问 GUI 时无法保存配置，请改用 `$DSH_HOME/settings.yaml`。
+> Limitation: the settings UI relies on the local browser accessing the DSH web service (loopback validation). When accessing the GUI remotely, configuration cannot be saved; use `$DSH_HOME/settings.yaml` instead.
 
-### 与 Wall Harness Desk 客户端共存（重要）
+### Coexistence with the Wall Harness Desk Client (Important)
 
-`deepseek-harness-desk`（品牌 Wall Harness Desk）**自带同一套会话上报**：启动时 `LOGIN`、
-每 300 秒 `HEARTBEAT`、退出时 `CLOSE`，字段与本插件一致（`clientId` 取本机 MAC）。
-所以同一台机器上「客户端 + 本插件」都开着时，管控端会收到两条在线会话（同 `clientId`、
-不同 `loginTime`），在线台数虚高、离线判定也会互相打架。
+`wall-deepseek-harness-desk` (branded Wall Harness Desk) **ships the same session reporting**: LOGIN on startup, HEARTBEAT every 300 seconds, CLOSE on exit, with the same fields as this plugin (`clientId` is the local MAC). So when both "the client + this plugin" run on the same machine, the console receives two online sessions (same `clientId`, different `loginTime`), inflating the online count and causing offline-detection conflicts.
 
-**同一后端只允许一路上报，插件侧已强制互斥**：启动（以及第一次心跳）时读取客户端的
-`cloud.json`（仅 `baseUrl` 与 `sessionReportEnabled` 两个字段，不碰凭据），判定规则是
+**Only one reporting path is allowed per backend; the plugin enforces mutual exclusion:** on startup (and the first heartbeat) it reads the client's `cloud.json` (only the two fields `baseUrl` and `sessionReportEnabled`, never credentials), and the decision is:
 
-| 条件 | 结果 |
+| Condition | Result |
 | --- | --- |
-| 读不到客户端配置（没装 / 没跑过） | 正常上报 |
-| 客户端会话上报已关闭 | 正常上报 |
-| 客户端指向另一个后端 | 正常上报（写的是不同台账） |
-| 同后端 + 客户端会话上报开启 | **暂停上报**，设置页红色阻塞提示 |
-| 客户端配置解析失败 | 正常上报（fail-open，不因读不懂新版配置就停摆） |
+| Cannot read client config (not installed / never run) | Report normally |
+| Client session reporting is disabled | Report normally |
+| Client points to a different backend | Report normally (a different ledger is written) |
+| Same backend + client session reporting enabled | **Pause reporting**, with a blocking red notice in the settings page |
+| Client config parsing fails | Report normally (fail-open; do not stop just because a new config version cannot be parsed) |
 
-被挡住时的表现：不发 LOGIN、不发心跳、不发失败通知（这是配置冲突而非故障），只在宿主日志
-打一条 WARN；设置页顶部出现红色提示，给出客户端配置文件路径、冲突后端地址与两步操作指引。
-用户在客户端「设置 → 云端」关掉「上报在线会话」后，点提示里的 **「重新检测」**
-（`POST /api/dsh-client-info/coexist-retry`）即可立刻建立会话，不用重启 DSH。
-运行期间客户端被打开上报时，下一次心跳（最长 5 分钟）或下次打开设置页就会发现并自动收敛为下线。
+When blocked, no LOGIN/heartbeat/failure notification is sent (this is a configuration conflict, not a fault); only a WARN is logged, and a red banner at the top of the settings page shows the client config file path, the conflicting backend address and two-step instructions. After the user turns off "Report online sessions" in the client's "Settings → Cloud", clicking **"Re-detect"** in the banner (`POST /api/dsh-client-info/coexist-retry`) establishes the session immediately without restarting DSH. If the client is opened for reporting while the plugin runs, the next heartbeat (up to 5 minutes) or the next time the settings page is opened detects and automatically converges to offline.
 
-> 客户端那侧的开关叫「上报在线会话」，与「发送匿名使用遥测」（`telemetry_enabled`，
-> 走 `/api/v1/track`）**相互独立**：关掉会话上报不影响埋点。
+> The client-side switch is called "Report online sessions" and is independent of "Send anonymous usage telemetry" (`telemetry_enabled`, via `/api/v1/track`): turning off session reporting does not affect analytics.
 
-反过来，如果只用客户端、不装本插件，就不需要动这个开关——两套实现只留一套即可。
-客户端的 `cloud.json` 位置：Windows `%APPDATA%\com.deepseek.harnessdesk\cloud.json`，
-macOS `~/Library/Application Support/com.deepseek.harnessdesk/cloud.json`，
-Linux `$XDG_DATA_HOME/com.deepseek.harnessdesk/cloud.json`。
+Conversely, if only the client is used and this plugin is not installed, this switch does not need to be touched — keep just one of the two implementations. The client `cloud.json` locations: Windows `%APPDATA%\com.sduwall.wall-deepseek-harness-desk\cloud.json`, macOS `~/Library/Application Support/com.sduwall.wall-deepseek-harness-desk/cloud.json`, Linux `$XDG_DATA_HOME/com.sduwall.wall-deepseek-harness-desk/cloud.json`.
 
-## 事件通知
+## Event Notifications
 
-除上报之外，插件还能在生命周期事件发生时发邮件或消息（上线 / 心跳 / 下线 / 上报失败）。
+Beyond reporting, the plugin can send email or messages on lifecycle events (online / heartbeat / offline / report failure).
 
-**发送能力本身不在这里实现**，而是调用 `dsh-wall-notifier` 插件
-注册的 Cordis 服务 `ctx.dshWallNotifier.sendMail / sendMessage`——邮件与消息通道
-（SMTP、自建 HTTP 接口、企微 / 钉钉 / 飞书群机器人）全部在那边配置，本插件只负责
-「什么时候发、发给谁、发什么」。两个插件是插件间通信的典型用法：Cordis 服务是
-插件之间唯一的通信方式，MCP 工具只注册进 `ctx.tools`，别的插件拿不到。
+**The sending capability itself is not implemented here**; it calls the Cordis service `ctx.dshWallNotifier.sendMail / sendMessage` registered by the `dsh-wall-notifier` plugin — email and message channels (SMTP, custom HTTP endpoints, WeCom / DingTalk / Feishu group bots) are all configured there. This plugin only decides "when to send, to whom, and what to send". This is a typical inter-plugin communication pattern: Cordis services are the only communication channel between plugins; MCP tools are registered only into `ctx.tools` and are not accessible to other plugins.
 
 ```
-dsh-client-info  ──ctx.dshWallNotifier.sendMail──▶  dsh-wall-notifier  ──▶ SMTP / HTTP / 群机器人
+dsh-client-info  ──ctx.dshWallNotifier.sendMail──▶  dsh-wall-notifier  ──▶ SMTP / HTTP / group bots
 ```
 
-### 三个层次
+### Three Layers
 
-| 层次 | 位置 | 说明 |
+| Layer | Location | Responsibility |
 | --- | --- | --- |
-| 通道与凭据 | dsh-wall-notifier 的设置 | SMTP 账号、webhook 地址、收件人白名单 |
-| 触发条件 | 本插件设置页「事件通知」区 | 哪些事件发、走哪个通道、发给谁、冷却时间 |
-| 事件源 | 本插件的上报链路 | LOGIN / HEARTBEAT / CLOSE 的成功与失败 |
+| Channel and credentials | dsh-wall-notifier settings | SMTP account, webhook URLs, recipient allowlist |
+| Trigger conditions | "Event notifications" section of this plugin's settings page | Which events send, via which channel, to whom, cooldown |
+| Event source | This plugin's reporting path | Success and failure of LOGIN / HEARTBEAT / CLOSE |
 
-### 事件
+### Events
 
-| 事件 | 触发时机 | 默认 |
+| Event | Trigger | Default |
 | --- | --- | --- |
-| `login` | LOGIN 上报成功（会话建立） | 开 |
-| `heartbeat` | HEARTBEAT 上报成功 | **关**（5 分钟一封会刷屏） |
-| `close` | CLOSE 上报成功（DSH 正常关闭 / 插件重载 / `window` 模式下关闭页面窗口） | 开 |
-| `failure` | 任意上报失败（含 `serverUrl`/`token` 未配置） | 开 |
+| `login` | LOGIN report succeeded (session established) | On |
+| `heartbeat` | HEARTBEAT report succeeded | **Off** (one email every 5 minutes would be spam) |
+| `close` | CLOSE report succeeded (normal DSH shutdown / plugin reload / closing the page window in `window` mode) | On |
+| `failure` | Any report failure (including missing `serverUrl`/`token`) | On |
 
-### 开关与限流
+### Switches and Rate Limiting
 
-- **`notify.enabled` 是总开关，默认 `false`。** 关掉就一条都不发，上报链路不受影响。
-  发送是**不可逆的外部副作用**，装上插件就开始往外发信是不可接受的。
-- **连续失败阈值**（`failureStreak`，默认 2）：网络抖一下就发信，收件人很快就会
-  忽略告警。只有**连续**失败达到阈值才发第一条，成功后计数清零。
-- **同类事件冷却**（`minIntervalSec`，默认 300 秒）：同一事件的两次通知之间的
-  最小间隔，各事件分别计时；`0` 表示不节流。心跳与失败都受它保护。
-- **收件人留空**时不传 `to`，由 dsh-wall-notifier 的 `defaultRecipients` 兜底，
-  便于把地址集中配在一处；填了则覆盖。
+- **`notify.enabled` is the master switch, default `false`.** When off, nothing is sent and the reporting path is unaffected. Sending is an **irreversible external side effect**; sending mail as soon as the plugin is installed is unacceptable.
+- **Consecutive-failure threshold** (`failureStreak`, default 2): a single network blip should not send an email, as recipients quickly ignore alerts. Only after **consecutive** failures reach the threshold is the first alert sent; the counter resets on success.
+- **Same-event cooldown** (`minIntervalSec`, default 300 seconds): minimum interval between two notifications of the same event, timed per event; `0` means no throttling. Both heartbeats and failures are protected by it.
+- **Empty recipients**: when `to` is empty, it is not passed and `defaultRecipients` of dsh-wall-notifier is used as a fallback, keeping addresses centralized; if provided, it overrides.
 
-失败只在日志里留一条 WARN：通知是旁路，发不出去既不影响上报，也不阻塞 DSH 关闭。
+Failures only leave a WARN in the log: notifications are a side channel; being unable to send does not affect reporting or block DSH shutdown.
 
-### 可选依赖
+### Optional Dependency
 
-没安装 dsh-wall-notifier 时插件照常上报，只是不发通知（不会加载失败）。
-本插件**不**把它写进 `inject`——那会让它从「可选」变成硬依赖。
-服务引用在**每次发送时**用 `ctx.get('dshWallNotifier')` 惰性读取：cordis 撤销
-inject 子 fiber 的时机早于插件自身的卸载回调，若在接入时缓存引用，
-下线通知（恰恰是最该发出去的那条）会在发出前被清空。
+When dsh-wall-notifier is not installed, the plugin reports normally but sends no notifications (it does not fail to load). It is **not** written into `inject` — that would turn an optional dependency into a hard one. The service reference is read lazily on every send via `ctx.get('dshWallNotifier')`: cordis revokes the injected sub-fiber earlier than the plugin's own unload callback, so caching the reference at integration time would clear the offline notification (the one that matters most) before it is sent.
 
-> **收件人白名单的边界**：dsh-wall-notifier 的 `policy`（`allowedTargets` /
-> `allowedDomains` / `allowExternal`）只作用于它注册给**模型**的工具，
-> 插件间通过服务调用时由调用方自己负责。本插件的收件人是管理员在设置页里
-> 填的部署配置，不经过模型，因此不再二次校验。
+> **Recipient-allowlist boundary**: the `policy` (`allowedTargets` / `allowedDomains` / `allowExternal`) of dsh-wall-notifier only applies to the tools it registers for the **model**; when called via a service between plugins, the caller is responsible. This plugin's recipients are deployment configuration filled in by an administrator on the settings page, not model input, so no second validation is performed.
 
-### 在设置页里验证
+### Verifying in the Settings UI
 
-设置页「事件通知」区底部的**「发送测试通知」**会按当前配置真的发一条消息。
-它是用户显式点击的动作，因此不受总开关限制（否则无从验证通道配得对不对），
-但**自动事件严格受开关与冷却约束**。结果由宿主发起、回传业务结论，
-凭据不经过浏览器。
+The **"Send test notification"** button at the bottom of the "Event notifications" section actually sends one message with the current configuration. It is an explicit user click, so it is not constrained by the master switch (otherwise the channel could not be verified); automatic events are strictly constrained by the switch and cooldown. The result is initiated by the host and returned as a business conclusion; credentials never pass through the browser.
 
-## 安装
+## Installation
 
 ```bash
 dsh plugin --profile <profile> add ./dsh-client-info
 ```
 
-`dsh plugin` 会转发给 pnpm，并在安装成功后自动把声明了 `dsh.bundle` 的依赖追加进
-`dsh.profile.bundles` 层列表。
+`dsh plugin` forwards to pnpm and, after a successful install, automatically appends dependencies declaring `dsh.bundle` to the `dsh.profile.bundles` layer list.
 
-出厂默认 `serverUrl` / `token` 为空，此时插件正常加载但只打印一条 WARN 并跳过全部上报，
-因此安装本身不会产生任何对外请求，也不会拖慢启动。
+The factory defaults for `serverUrl` / `token` are empty; the plugin then loads normally but only prints a WARN and skips all reporting, so installation itself produces no outbound requests and does not slow startup.
 
-### 依赖版本兼容性（已真机验证）
+### Dependency Version Compatibility (Verified on Real Machines)
 
-宿主需提供 `cordis` 与 `@deepseek-ai/dsh-settings`：
+The host must provide `cordis` and `@deepseek-ai/dsh-settings`:
 
-| 依赖 | 声明范围 | 说明 |
+| Dependency | Declared range | Notes |
 | --- | --- | --- |
-| `@deepseek-ai/dsh`（宿主） | `>=0.2.2-rc.5 <0.3.0` | 基线 `0.2.2-rc.5`；更高版本须真机验证后再登记 |
-| `@deepseek-ai/cordis` | `^4.1.0` | 基线锁定 `~4.1.0`，已实测 4.1.0 / 4.2.0-alpha.1~3 |
-| `@deepseek-ai/dsh-settings` | `>=0.2.2-rc.5 <0.3.0` | 已实测 0.2.2-rc.5 / 0.2.3-alpha.1~3，均为 `volatile-config` 世代、契约一致 |
+| `@deepseek-ai/dsh` (host) | `>=0.2.2-rc.5 <0.3.0` | Baseline `0.2.2-rc.5`; higher versions require real-machine verification before registration |
+| `@deepseek-ai/cordis` | `^4.1.0` | Baseline locked to `~4.1.0`; verified 4.1.0 / 4.2.0-alpha.1~3 |
+| `@deepseek-ai/dsh-settings` | `>=0.2.2-rc.5 <0.3.0` | Verified 0.2.2-rc.5 / 0.2.3-alpha.1~3, all `volatile-config` generation with consistent contracts |
 
-`0.2.2-rc.5` 是**统一初始基线**（该版本锁定 cordis `~4.1.0`、cordis-plugin-loader `~1.1.0`、
-dsh-settings 与其余 `@deepseek-ai/dsh-*` 均 `0.2.2-rc.5`、schemastery `~3.19.0`）。
-`package.json` 的 `verifiedDshVersions` **只登记做过插件级真机验证的宿主版本**，当前只有基线本身；
-验证器另外负责「peer 范围内每个已发布版本的契约探测」，两者不是一回事。
+`0.2.2-rc.5` is the **unified initial baseline** (that version locks cordis `~4.1.0`, cordis-plugin-loader `~1.1.0`, dsh-settings and all `@deepseek-ai/dsh-*` to `0.2.2-rc.5`, and schemastery `~3.19.0`). The `verifiedDshVersions` in `package.json` **only records host versions that have undergone plugin-level real-machine verification**; currently only the baseline itself. The verifier separately performs contract probing for every published version within the peer range; the two are not the same thing.
 
-本仓自带共享验证器，会把声明范围内的每个已发布版本真实 `npm install` 到缓存目录再 import、
-核对契约指纹（本次 2026-12-05 全量跑通 8 个包共 32 个版本）：
+The repository ships a shared verifier that really `npm install`s every published version in the declared range into a cache directory, imports it and checks contract fingerprints (a full run on 2026-12-05 covered 8 packages / 32 versions):
 
 ```bash
-node scripts/verify-dsh-env.mjs            # 增量，命中 dsh-check-env/ 缓存
-node scripts/verify-dsh-env.mjs --all      # 忽略缓存，全量重验
-# 复用别的仓已有的缓存（避免重复下载）
+node scripts/verify-dsh-env.mjs            # incremental, hits the dsh-check-env/ cache
+node scripts/verify-dsh-env.mjs --all      # ignore cache and re-verify everything
+# Reuse an existing cache from another repository
 DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 ```
 
-`dsh-check-env/` 是验证缓存，已加入 `.gitignore`，不进版本库。宿主升到比基线更高的版本时：
-先跑上面命令确认绿，再把该版本补进 `verifiedDshVersions` —— 不要手写「已验证」。
+`dsh-check-env/` is the verification cache, already in `.gitignore` and not committed. When the host is upgraded above the baseline: run the command above until green, then add that version to `verifiedDshVersions` — do not hand-write "verified".
 
-## 配置
+## Configuration
 
-| 配置项 | 默认值 | 说明 |
+| Key | Default | Description |
 | --- | --- | --- |
-| `enabled` | `true` | 总开关 |
-| `serverUrl` | `''` | 服务端地址（不含路径），如 `http://localhost:8080`；**留空则整体跳过上报** |
-| `token` | `''` | 共享鉴权 Token，请求头 `Authorization: Bearer <token>`，须与后端 `security.auth.token` 一致；**留空则整体跳过上报** |
-| `apiKey` | `''` | 上报携带的 API Key，**仅落库审计、不参与鉴权**，可留空 |
-| `clientId` | `''` | 客户端唯一标识，**必须是 MAC 地址**；留空自动探测本机网卡 MAC |
-| `userId` / `userName` / `department` / `tenantId` | `''` | 用户/组织信息（上报携带） |
-| `clientVersion` | `''` | 客户端版本号；留空取插件版本号 |
-| `heartbeatInterval` | `300` | 心跳间隔（秒，≥10），建议与后端 `client.report.heartbeat-interval` 对齐 |
-| `requestTimeout` | `5000` | 单次上报超时（毫秒） |
-| `maxAttempts` | `3` | 单次上报最大尝试次数（含首次，1–10） |
-| `retryBaseDelay` | `1000` | 重试基础退避（毫秒，指数退避） |
-| `reportOnClose` | `true` | 插件卸载时上报 CLOSE |
-| `reportOnlineDuration` | `true` | 是否上报真实在线时长；`false` 时 `onlineDuration` 固定为 `0`（后端默认自行计算，忽略该值） |
-| `sessionScope` | `host` | 会话生命周期跟随对象：`host` 跟随宿主进程（进程退出 / 插件重载时上报 CLOSE，兼容无 GUI 的命令行 / headless 部署）；`window` 跟随浏览器页面——**关闭 DSH 页面标签页即视为用户离开，上报 CLOSE 并停心跳，重新打开页面再 LOGIN**。浏览器版 DSH 选 `window` 即「关掉标签页 = 用户下线」 |
-| `windowGraceSec` | `10` | `sessionScope=window` 时，最后一个页面关闭后等待多少秒才判定下线（1–600）。防止刷新页面（SSE 断开再重连）被误判为离线 |
-| `notify.enabled` | `false` | 事件通知总开关；**关闭则一条都不发** |
-| `notify.events.*` | 见上表 | `login` / `heartbeat` / `close` / `failure` 四个事件各自的开关 |
-| `notify.channel` | `mail` | `mail` 邮件 / `im` 消息 / `both` 两者都发 |
-| `notify.failureStreak` | `2` | 连续失败几次才发第一条失败告警（≥1） |
-| `notify.minIntervalSec` | `300` | 同类事件两次通知的最小间隔（秒）；`0` 不节流 |
-| `notify.subjectPrefix` | `[DSH]` | 邮件/消息主题前缀 |
-| `notify.mail.to` / `notify.im.to` | `[]` | 收件人；**留空则用 dsh-wall-notifier 的 `defaultRecipients`** |
+| `enabled` | `true` | Master switch |
+| `serverUrl` | `''` | Server address without path, e.g. `http://localhost:8080`; **empty skips all reporting** |
+| `token` | `''` | Shared auth token, sent as `Authorization: Bearer <token>`; must match backend `security.auth.token`; **empty skips all reporting** |
+| `apiKey` | `''` | API key carried with reports; **audit-only, not used for auth**, may be empty |
+| `clientId` | `''` | Unique client identifier, **must be a MAC address**; empty auto-detects the local NIC MAC |
+| `userId` / `userName` / `department` / `tenantId` | `''` | User/organization info carried with reports |
+| `clientVersion` | `''` | Client version; empty uses the plugin version |
+| `heartbeatInterval` | `300` | Heartbeat interval in seconds (≥10); align with backend `client.report.heartbeat-interval` |
+| `requestTimeout` | `5000` | Per-report timeout in milliseconds |
+| `maxAttempts` | `3` | Maximum attempts per report (including the first, 1–10) |
+| `retryBaseDelay` | `1000` | Base retry backoff in milliseconds (exponential) |
+| `reportOnClose` | `true` | Report CLOSE on plugin unload |
+| `reportOnlineDuration` | `true` | Whether to report the real online duration; when `false`, `onlineDuration` is fixed to `0` (the backend computes it by default and ignores this value) |
+| `sessionScope` | `host` | Session lifecycle target: `host` follows the host process (CLOSE on process exit/plugin reload; compatible with headless CLI deployments); `window` follows the browser page — **closing the DSH page tab is treated as the user leaving, reporting CLOSE and stopping heartbeats; reopening the page LOGINs again**. For browser-based DSH, choose `window` so "close tab = user offline" |
+| `windowGraceSec` | `10` | In `sessionScope=window`, seconds to wait after the last page closes before judging offline (1–600). Prevents a page refresh (SSE disconnect/reconnect) from being misjudged as offline |
+| `notify.enabled` | `false` | Master switch for event notifications; **when off, nothing is sent** |
+| `notify.events.*` | see table | Per-event switches for `login` / `heartbeat` / `close` / `failure` |
+| `notify.channel` | `mail` | `mail` email / `im` message / `both` |
+| `notify.failureStreak` | `2` | Consecutive failures before the first failure alert (≥1) |
+| `notify.minIntervalSec` | `300` | Minimum interval between two notifications of the same event in seconds; `0` disables throttling |
+| `notify.subjectPrefix` | `[DSH]` | Email/message subject prefix |
+| `notify.mail.to` / `notify.im.to` | `[]` | Recipients; **empty falls back to dsh-wall-notifier's `defaultRecipients`** |
 
-部署时把**部署级默认值**写在 profile 自己的 `cordis.patch.yml`
-（`$DSH_HOME/profiles/<profile>/cordis.patch.yml`），而不是本包内的 `cordis.patch.yml`
-（后者属于 npm 包，升级会被覆盖）。profile 层在 bundle 层之后应用，因此按 `id` 覆盖即可。
-**随时可能变动的地址与凭据建议放 `settings.yaml`（见上文「运行时可配置」），改完即时生效。**
+For deployment-level defaults, write them into the profile's own `cordis.patch.yml`
+(`$DSH_HOME/profiles/<profile>/cordis.patch.yml`) rather than the package's `cordis.patch.yml`
+(the latter belongs to the npm package and is overwritten on upgrade). The profile layer is applied after the bundle layer, so override by `id`.
+**Addresses and credentials that may change at any time are best placed in `settings.yaml` (see "Runtime Configuration" above); changes take effect immediately.**
 
 ```yaml
 - id: dsh-client-info
   config:
     enabled: true
     serverUrl: http://your-dsh-manager:8080
-    token: dsh-manager-token-2026   # 后端 security.auth.token
-    apiKey: ak-prod-001             # 可选，仅审计
+    token: dsh-manager-token-2026   # backend security.auth.token
+    apiKey: ak-prod-001             # optional, audit only
     userId: u1001
     userName: zhangsan
-    department: 研发中心
+    department: R&D
     tenantId: t_001
     heartbeatInterval: 300
     requestTimeout: 5000
@@ -391,7 +291,7 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
     reportOnClose: true
     reportOnlineDuration: true
     notify:
-      enabled: false          # 默认关闭；在设置页打开即可，无需改这里
+      enabled: false          # off by default; enable in the settings page, no edit here needed
       events:
         login: true
         heartbeat: false
@@ -402,70 +302,52 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
       minIntervalSec: 300
       subjectPrefix: '[DSH]'
       mail: { to: [ops@example.com] }
-      im: { to: [] }          # 群机器人通道下可留空
+      im: { to: [] }          # may be empty under group-bot channels
 ```
 
-> 注意：patch 会**整体替换**被命中行的 `config`，所以覆盖时要把需要的键全部写出。
+> Note: a patch **entirely replaces** the `config` of the matched entry, so when overriding, write all keys that should be present.
 
-## 开发与测试
+## Development and Testing
 
 ```bash
 npm test
-# 等价于
+# equivalent to
 node tests/report-client.test.mjs && node tests/notify.test.mjs \
   && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs \
   && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs
 ```
 
-测试直接运行文件（避免 `node --test` 在受限沙箱下的子进程限制）。
-本地需让 `@deepseek-ai/cordis`、`@deepseek-ai/cordis-plugin-timer`、`@deepseek-ai/dsh-home-paths`、
-`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-host-webserver` 可解析（可将
-`node_modules/@deepseek-ai` 目录联结到 DSH 安装自带的运行时）。
+Tests run files directly (avoiding subprocess limits of `node --test` in restricted sandboxes).
+Locally, `@deepseek-ai/cordis`, `@deepseek-ai/cordis-plugin-timer`, `@deepseek-ai/dsh-home-paths`,
+`@deepseek-ai/schemastery` and `@deepseek-ai/dsh-host-webserver` must be resolvable (you can junction the
+`node_modules/@deepseek-ai` directory to the runtime bundled with the DSH installation).
 
-测试的意图：
+Test intent:
 
-- **单元测试**：payload 构建、MAC 校验（用后端 `MacUtils` 的等价正则**交叉验证**）、
-  列宽与 8KB 截断、重试与 `40401` 自愈、超时中止。
-- **配置桥测试**：凭据脱敏（secret 原文永不回传）、回环来源限制、ops 白名单、
-  修订冲突拒绝、只读存储与 Schema 约束在桥上同样生效。
-- **客户端 bundle 测试**：在 VM 沙箱里执行浏览器 bundle，验证 `__ModuleLoader__`
-  握手 id、`inject`（缺了 `slots`，bundle 会在真实运行时 FAILED）与
-  `settings.section` 槽位注册。它**只做握手与导出契约，不执行组件函数**。
-- **客户端渲染测试**：用一个迷你 React（约 100 行）真正渲染 `ClientInfoSection`
-  与 `NotifyPanel`，并**强制执行「同一组件两次渲染的 Hook 数量必须一致」**——
-  即 React #310 / #300 的判定条件。加它的直接原因：曾把 `useState` 写在
-  `loading` / `unavailable` 两个提前 `return` 之后，全套测试照样全绿，
-  用户打开设置页却是整块白屏（slot entry crashed）。
-  用例覆盖 loading→ready 的状态跃迁、三个 tab 的切换、跨 tab 草稿保持、
-  配置桥不可用时的降级渲染。
-- **事件通知测试**：总开关关闭时不发、事件未勾选不发、连续失败阈值、
-  同类事件冷却、通道选择、收件人留空时省略 `to`、发送实现抛异常只降级为 WARN。
-  刻意覆盖「不发」的分支：刷屏比漏报更让人反感，而「不发时状态也要推进」
-  是阈值与冷却能生效的前提。
-- **生命周期冒烟测试**（含通知集成）：在**真实 Cordis 上下文**中驱动插件，mock 服务端复刻后端的
-  Bearer 鉴权、MAC 校验与各类型必填校验。刻意不使用手写 mock `ctx`——mock 会凭空提供
-  `ctx.baseDir`、`ctx.setInterval` 等 DSH 并不暴露的属性，从而掩盖「插件在真实运行时
-  直接加载失败」这类致命缺陷。其中一条用例专门断言服务端不可达时激活耗时不被拖慢。
-  通知部分 `provide` 一个假的 `dshWallNotifier` 服务，验证**插件间服务通道**接对了——
-  服务名、调用签名、事件时机，以及未安装该插件时上报链路照常工作。
+- **Unit tests**: payload construction, MAC validation (cross-checked against the equivalent regex of the backend `MacUtils`), column width and 8KB truncation, retry and `40401` self-healing, timeout abort.
+- **Config-bridge tests**: credential redaction (secret plaintext is never returned), loopback-origin restriction, ops allowlist, revision-conflict rejection, and read-only storage / Schema constraints enforced on the bridge.
+- **Client bundle tests**: execute the browser bundle in a VM sandbox, verifying the `__ModuleLoader__` handshake id, `inject` (a missing `slots` causes the bundle to FAIL at real runtime) and `settings.section` slot registration. It only checks the handshake and export contract, not component functions.
+- **Client render tests**: use a minimal React (~100 lines) to actually render `ClientInfoSection` and `NotifyPanel`, and **enforce that the number of Hooks across two renders of the same component is identical** — the React #310 / #300 rule. The direct reason: `useState` was once written after two early `return`s (`loading` / `unavailable`); the full suite stayed green, but the user opened the settings page to a blank white screen (slot entry crashed). Cases cover the loading→ready transition, switching among three tabs, draft retention across tabs, and degraded rendering when the config bridge is unavailable.
+- **Event-notification tests**: no send when the master switch is off, no send for unchecked events, consecutive-failure threshold, same-event cooldown, channel selection, omitting `to` when recipients are empty, and degrading to WARN when the send implementation throws. The "do not send" branches are deliberately covered: spam is more annoying than missing a notification, and "state must still advance when not sending" is a prerequisite for thresholds and cooldown to work.
+- **Lifecycle smoke tests** (including notification integration): drive the plugin in a **real Cordis context**, with a mock server replicating the backend Bearer auth, MAC validation and per-type required-field validation. Hand-written mock `ctx` is deliberately avoided — mocks would provide properties such as `ctx.baseDir` and `ctx.setInterval` that DSH does not expose, masking fatal failures such as the plugin failing to load directly at runtime. One case specifically asserts that activation time is not slowed when the server is unreachable. The notification part `provide`s a fake `dshWallNotifier` service to verify the inter-plugin service channel is wired correctly — service name, call signature, event timing, and that reporting works normally when the plugin is not installed.
 
-## 目录结构
+## Directory Structure
 
 ```
 dsh-client-info/
-├── package.json          # 插件包声明（dsh.bundle.patch → cordis.patch.yml，dsh.client → 浏览器 bundle）
-├── cordis.patch.yml      # Bundle 配置入口（插件条目与默认配置，出厂惰性）
+├── package.json          # Plugin package declaration (dsh.bundle.patch → cordis.patch.yml, dsh.client → browser bundle)
+├── cordis.patch.yml      # Bundle config entry (plugin entry and default config; inert at factory)
 ├── lib/
-│   └── client.js         # 浏览器端 bundle：设置界面「客户端上报」页面，分「基础配置 / 上报参数 / 事件通知」三个 tab
+│   └── client.js         # Browser bundle: "Client reporting" settings page with three tabs (basic / reporting params / notifications)
 ├── src/
-│   ├── index.js          # Cordis 插件入口：Config Schema + LOGIN/HEARTBEAT/CLOSE 生命周期 + 事件通知接线
-│   ├── report-client.js  # 上报核心：payload 构建/截断、重试与自愈、MAC 与 IP 探测、时间格式化
-│   ├── notifier.js       # 事件通知：开关/阈值/冷却判定、通知正文渲染、调用 dshWallNotifier 服务
-│   ├── presence.js       # 窗口在线追踪：SSE 连接引用计数 + 宽限期（纯逻辑，可单测）
-│   └── settings-bridge.js# 回环配置桥路由：describe / mutate / probe / notify-test / presence(SSE)，凭据脱敏与来源校验
-└── tests/                # 纯函数单元测试 + 配置桥/bundle 契约 + 界面渲染（Hook 规则）+ 真实 Cordis 生命周期冒烟测试
+│   ├── index.js          # Cordis plugin entry: Config Schema + LOGIN/HEARTBEAT/CLOSE lifecycle + notification wiring
+│   ├── report-client.js  # Reporting core: payload build/truncation, retry and self-heal, MAC/IP detection, time formatting
+│   ├── notifier.js       # Event notifications: switch/threshold/cooldown decisions, notification body rendering, calls dshWallNotifier
+│   ├── presence.js       # Window-online tracking: SSE connection reference counting + grace period (pure logic, unit-testable)
+│   └── settings-bridge.js# Loopback config-bridge routes: describe/mutate/probe/notify-test/presence(SSE), credential redaction and origin checks
+└── tests/                # Pure-function unit tests + config-bridge/bundle contracts + UI rendering (Hook rules) + real Cordis lifecycle smoke tests
 ```
 
-## 许可证
+## License
 
-[MIT](./LICENSE)，版权归 sduwall。
+[MIT](./LICENSE), copyright sduwall.

@@ -337,7 +337,7 @@ test('被客户端上报挡住时渲染阻塞提示，「重新检测」会打 c
       blocked: true,
       reason: 'client-report-on',
       clientInstalled: true,
-      clientPath: 'C:\\Users\\tester\\AppData\\Roaming\\com.deepseek.harnessdesk\\cloud.json',
+      clientPath: 'C:\\Users\\tester\\AppData\\Roaming\\com.sduwall.wall-deepseek-harness-desk\\cloud.json',
       clientBaseUrl: 'http://127.0.0.1:8080',
       clientSessionReportEnabled: true,
       sameBackend: true,

@@ -1,68 +1,65 @@
 # @sduwall/dsh-wall-settings-bridge
 
-DSH 插件共用的**设置桥**工具包：把「浏览器设置面板 ⇄ 宿主进程配置」这条链路上反复重写的样板抽出来，
-供 `dsh-client-info`、`dsh-wall-notifier` 以及后续插件复用。本身不是 Cordis 插件，不注册任何入口，
-只导出函数与常量。
+English · [简体中文](README.zh.md)
+
+A shared **settings bridge** toolkit for DSH plugins. It extracts the repetitive boilerplate on the "browser settings panel ⇄ host-process configuration" path so that `dsh-client-info`, `dsh-wall-notifier` and future plugins can reuse it. It is **not** a Cordis plugin, registers no entry point, and only exports functions and constants.
 
 [MIT](./LICENSE) · Node.js ≥ 20
 
-## 解决什么问题
+## Problem it solves
 
-每个带设置面板的 DSH 插件都要做同一套事：起一个回环 HTTP 路由、只允许本机页面访问、
-按 `revision` 做乐观并发、把 `apiKey` 一类的密钥在回传时抹掉、把 SSE 长连接维持在设置页生命周期内。
-这些逻辑一旦各写一份，就会出现「A 插件校验了来源、B 插件没校验」「脱敏字段名单不一致」这类漂移。
-本包把它们收敛成一份可测试的实现。
+Every DSH plugin with a settings panel needs the same set of things: a loopback HTTP route, access restricted to the local machine, optimistic concurrency via `revision`, stripping secret fields such as `apiKey` when values are sent back, and keeping an SSE long connection alive for the lifetime of the settings page. If each plugin writes its own copy, drift appears — "plugin A validates the origin but plugin B does not", inconsistent secret-redaction field lists, and so on. This package consolidates that logic into one tested implementation.
 
-## 导出
+## Exports
 
-工具函数：
+Utility functions:
 
-| 导出 | 用途 |
+| Export | Purpose |
 | --- | --- |
-| `isLoopbackRequest(req)` | 判断请求是否来自回环地址（含 `::1`、IPv4-mapped），设置页请求的第一道闸 |
-| `sendJson(res, status, body)` | 统一的 JSON 响应（含 `Cache-Control: no-store`） |
-| `readJsonBody(req, limit)` | 读请求体，兼容异步迭代与 `data`/`end` 两种请求对象风格，超限直接抛错 |
-| `stripEmptySecrets(view, keys)` | 视图回传前抹掉空密钥占位（配合 `DEFAULT_SECRET_KEYS`） |
-| `redactSecrets(view, keys)` | 无条件抹掉密钥字段，只回 `has<Key>` 之类的存在性标记 |
-| `locateDescriptor(settings, key)` | 按运行时条目 id 定位 settings 描述符（0.2.x 世代） |
-| `toWireView(descriptor, value)` | 描述符 + 当前值 → 前端视图（脱敏后） |
-| `createGuard({ getSettings, loopbackOnly, method })` | 组合「方法白名单 + 回环校验 + 设置可用性」的守卫 |
-| `createRouteGroup(...)` | 一组同前缀路由的注册与清理 |
-| `createPresenceHandler({ attach, detach, keepAliveMs, streams, nextId })` | SSE 在线连接管理（保活定时器、卸载清理、连接计数） |
-| `registerConfigBridge(ctx, opts)` | 注册整套桥路由，见下 |
+| `isLoopbackRequest(req)` | Whether the request comes from a loopback address (including `::1` and IPv4-mapped addresses); the first gate for settings-page requests |
+| `sendJson(res, status, body)` | Uniform JSON response (with `Cache-Control: no-store`) |
+| `readJsonBody(req, limit)` | Read the request body; compatible with both async-iteration and `data`/`end` request styles; throws directly when the limit is exceeded |
+| `stripEmptySecrets(view, keys)` | Remove empty secret placeholders before a view is returned (used with `DEFAULT_SECRET_KEYS`) |
+| `redactSecrets(view, keys)` | Unconditionally redact secret fields, returning only existence markers such as `has<Key>` |
+| `locateDescriptor(settings, key)` | Locate a settings descriptor by runtime entry id (0.2.x generation) |
+| `toWireView(descriptor, value)` | Descriptor + current value → frontend view (redacted) |
+| `createGuard({ getSettings, loopbackOnly, method })` | Compose a guard combining method allowlist + loopback validation + settings availability |
+| `createRouteGroup(...)` | Register and clean up a group of routes sharing a prefix |
+| `createPresenceHandler({ attach, detach, keepAliveMs, streams, nextId })` | SSE online-connection management (keep-alive timer, unload cleanup, connection count) |
+| `registerConfigBridge(ctx, opts)` | Register the full bridge route set; see below |
 
-常量：`DEFAULT_SECRET_KEYS`、`DEFAULT_BODY_LIMIT`、`SSE_KEEPALIVE_MS`。
+Constants: `DEFAULT_SECRET_KEYS`, `DEFAULT_BODY_LIMIT`, `SSE_KEEPALIVE_MS`.
 
 ## `registerConfigBridge`
 
 ```js
 registerConfigBridge(ctx, {
-  prefix: '/client-info',   // 路由前缀
-  namespace: 'clientInfo',  // 事件 / 日志命名空间
-  settingsKey: 'clientInfo',// settings 里的条目 key
-  probe: true,              // 可选：注册 <prefix>/probe（后端连通性自检）
-  notifyTest: true,         // 可选：注册 <prefix>/notify-test（通知通道自检）
-  presence: { attach, detach }, // 可选：注册 GET <prefix>/presence（SSE）
+  prefix: '/client-info',   // route prefix
+  namespace: 'clientInfo',  // event / log namespace
+  settingsKey: 'clientInfo',// settings entry key
+  probe: true,              // optional: register <prefix>/probe (backend connectivity self-check)
+  notifyTest: true,         // optional: register <prefix>/notify-test (notification channel self-check)
+  presence: { attach, detach }, // optional: register GET <prefix>/presence (SSE)
 })
 ```
 
-注册出的路由：
+Registered routes:
 
 - `POST <prefix>/describe` → `{ ok, revision, writable, view }`
 - `POST <prefix>/mutate` → `{ ops: [{ op: 'set'|'unset', path, value }], expectedRevision }`
-  - 只接受 `set` / `unset` 两种 op、单级 `path`；`expectedRevision` 不匹配返回冲突而不是静默覆盖
-- 可选 `POST <prefix>/probe`、`POST <prefix>/notify-test`
-- 可选 `GET <prefix>/presence`（SSE，`SSE_KEEPALIVE_MS` 保活）
+  - Only `set` / `unset` ops and single-level `path` are accepted; a mismatched `expectedRevision` returns a conflict instead of silently overwriting
+- Optional `POST <prefix>/probe`, `POST <prefix>/notify-test`
+- Optional `GET <prefix>/presence` (SSE, kept alive with `SSE_KEEPALIVE_MS`)
 
-所有路由默认只接受回环来源，非回环返回 `403 { ok: false, code: 'forbidden' }`。
+All routes accept loopback origins by default; non-loopback requests receive `403 { ok: false, code: 'forbidden' }`.
 
-## 使用方式
+## Usage
 
 ```bash
 npm install @sduwall/dsh-wall-settings-bridge
 ```
 
-插件侧典型写法（`dsh-client-info` / `dsh-wall-notifier` 的 `src/settings-bridge.js`、`src/ui-server.js` 即此形态）：
+Typical plugin-side usage (the `src/settings-bridge.js` of `dsh-client-info` and `src/ui-server.js` of `dsh-wall-notifier` follow this shape):
 
 ```js
 import { registerConfigBridge, isLoopbackRequest } from '@sduwall/dsh-wall-settings-bridge'
@@ -70,12 +67,12 @@ import { registerConfigBridge, isLoopbackRequest } from '@sduwall/dsh-wall-setti
 registerConfigBridge(ctx, { prefix: '/client-info', namespace: 'clientInfo', settingsKey: 'clientInfo' })
 ```
 
-## 本地开发
+## Local Development
 
-本包尚未发布到 npm 时，依赖它的插件用本地链接触达：
+Before this package is published to npm, plugins that depend on it reach it via a local link:
 
 ```powershell
-# Windows（在插件目录内执行，指向本包目录）
+# Windows (run inside the plugin directory; points to this package directory)
 New-Item -ItemType Junction -Path node_modules\@sduwall\dsh-wall-settings-bridge `
   -Target ..\..\dsh-wall-settings-bridge
 ```
@@ -85,13 +82,12 @@ New-Item -ItemType Junction -Path node_modules\@sduwall\dsh-wall-settings-bridge
 ln -s ../../dsh-wall-settings-bridge node_modules/@sduwall/dsh-wall-settings-bridge
 ```
 
-跑测试：
+Run the tests:
 
 ```bash
 npm test   # node tests/bridge.test.mjs
 ```
 
-## 版本与兼容
+## Versioning & Compatibility
 
-本包不含插件入口，`dsh.compatibility` 只声明「调用方插件自行决定宿主版本」。
-改动遵循 SemVer：新增导出 → minor；修改既有导出签名或默认行为 → major。
+This package has no plugin entry; `dsh.compatibility` only declares that "the calling plugin decides the host version". Changes follow SemVer: a new export is a minor bump; modifying an existing export's signature or default behavior is a major bump.

@@ -1,7 +1,7 @@
 /**
  * 「客户端上报」互斥检测。
  *
- * <p>Wall Harness Desk（`deepseek-harness-desk`，Tauri 应用）自带一套与本插件等价的
+ * <p>Wall Harness Desk（`wall-deepseek-harness-desk`，Tauri 应用）自带一套与本插件等价的
  * 会话上报：启动 LOGIN、每 300s HEARTBEAT、退出 CLOSE，`clientId` 取本机 MAC。
  * 两边同时开着时，管控端会收到同一 `clientId` 的两条在线会话（`loginTime` 不同），
  * 在线台数虚高，离线判定互相打架。
@@ -21,7 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 /** Tauri 应用的 identifier（决定 `app_data_dir` 的目录名） */
-export const DESK_APP_IDENTIFIER = 'com.deepseek.harnessdesk'
+export const DESK_APP_IDENTIFIER = 'com.sduwall.wall-deepseek-harness-desk'
 
 /** 客户端配置文件名（`src-tauri/src/cloud.rs` 的 `CLOUD_CONFIG_FILE`） */
 export const DESK_CLOUD_CONFIG_FILE = 'cloud.json'
