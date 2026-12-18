@@ -412,7 +412,7 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 ## 开发与测试
 
 ```bash
-npm test
+pnpm test
 # 等价于
 node tests/report-client.test.mjs && node tests/notify.test.mjs \
   && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs \

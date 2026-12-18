@@ -473,7 +473,7 @@ function createSmtpAdapter(options = {}, signatureOptions = {}) {
     try {
       nodemailer = (await import('nodemailer')).default
     } catch {
-      throw new Error(`使用 smtp 通道需要安装依赖：npm install nodemailer（端点 ${opts.endpoint}）`)
+      throw new Error(`使用 smtp 通道需要安装可选依赖 nodemailer（端点 ${opts.endpoint}）`)
     }
     transporter = nodemailer.createTransport({
       host: opts.host,

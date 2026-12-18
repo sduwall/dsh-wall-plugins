@@ -4,13 +4,13 @@
   "description": "DSH 插件共用的设置桥：回环校验、JSON 收发、密钥脱敏、settings describe/mutate 路由、SSE 在线连接",
   "license": "MIT",
   "author": "sduwall",
-  "homepage": "https://gitee.com/sduwall/dsh-wall-plugins/tree/main/dsh-wall-settings-bridge",
+  "homepage": "https://github.com/sduwall/dsh-wall-plugins/tree/main/dsh-wall-settings-bridge",
   "repository": {
     "type": "git",
-    "url": "git@gitee.com:sduwall/dsh-wall-plugins.git",
+    "url": "git+https://github.com/sduwall/dsh-wall-plugins.git",
     "directory": "dsh-wall-settings-bridge"
   },
-  "bugs": "https://gitee.com/sduwall/dsh-wall-plugins/issues",
+  "bugs": "https://github.com/sduwall/dsh-wall-plugins/issues",
   "publishConfig": {
     "access": "public"
   },

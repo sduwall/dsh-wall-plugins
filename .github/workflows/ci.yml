@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  plugins:
+    name: Plugins (Node 22)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin:
+          - dsh-client-info
+          - dsh-langfuse
+          - dsh-wall-notifier
+          - dsh-wall-settings-bridge
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      # pnpm workspace：在仓库根一次性安装全部包的依赖（内部共享包
+      # dsh-wall-settings-bridge 由 workspace 本地链接），并按根锁冻结版本。
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check (if configured)
+        run: pnpm --filter ${{ matrix.plugin }} run typecheck --if-present
+
+      - name: Lint (if configured)
+        run: pnpm --filter ${{ matrix.plugin }} run lint --if-present
+
+      - name: Test
+        run: pnpm --filter ${{ matrix.plugin }} run test --if-present

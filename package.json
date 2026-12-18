@@ -1,0 +1,12 @@
+{
+  "name": "dsh-wall-plugins-workspace",
+  "private": true,
+  "description": "wall 侧 DSH 插件集合（pnpm workspace）；子目录各自独立发版，根目录仅作工作区清单与统一脚本入口",
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "check": "node scripts/check-all.mjs",
+    "test:client-info": "pnpm --filter @sduwall/dsh-client-info test",
+    "test:notifier": "pnpm --filter @sduwall/dsh-wall-notifier test",
+    "test:bridge": "pnpm --filter @sduwall/dsh-wall-settings-bridge test"
+  }
+}

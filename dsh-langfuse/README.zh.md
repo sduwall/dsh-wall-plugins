@@ -49,8 +49,8 @@ dsh web   # 重启实例，聊一轮即可在 Langfuse 看到 trace
 cp .env.example .env      # 填入自己的 LANGFUSE_HOST / 公钥 / 私钥
 # .env 已被 .gitignore 忽略，不会提交
 
-npm run test:live                              # 一键验证插件拦截 → 上报 → 落库
-npm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 dsh 会话
+pnpm run test:live                              # 一键验证插件拦截 → 上报 → 落库
+pnpm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 dsh 会话
 ```
 
 `test:live` 用 Node 的 `--env-file` 把 `.env` 注入验证脚本；`dsh:live` 用包装脚本把 `.env` 注入 dsh 进程（Windows 上 `LANGFUSE_X=1 dsh` 前缀赋值不可用，故用包装脚本保证跨平台一致）。两份用途共用同一批变量名 —— 与 `cordis.patch.yml` 读取的 `process.env.LANGFUSE_*` 完全一致。生产环境不要依赖 `.env`，改用系统环境变量或桌面端「可观测」设置页（配置存到本地文件后由客户端注入 dsh）。
@@ -141,8 +141,8 @@ npm run dsh:live -- --profile langfuse-verify  # 用同一份 .env 启动真实 
 ## 🧪 开发
 
 ```sh
-npm run check   # biome + typecheck + vitest（单测 & seam 集成）+ 构建
-npm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
+pnpm run check   # biome + typecheck + vitest（单测 & seam 集成）+ 构建
+pnpm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
 ```
 
 `dsh:live` 需要先 `cp .env.example .env` 并填好 Langfuse 配置；它只负责把 `.env` 注入环境变量后
@@ -166,12 +166,12 @@ spawn 全局 `dsh`，宿主需自带 `@deepseek-ai/dsh@>=0.2.2-rc.5 <0.3.0` 与�
 ```sh
 # 前置：Langfuse 已启动；插件目录已 cp .env.example .env 并填好 key
 cd dsh-langfuse
-npm run test:live
+pnpm run test:live
 ```
 
 它实例化真实的 `DshLangfuseBackend` + cordis Context，喂入一段模拟会话（turn / step / assistant message），`shutdown` 排空后查 ClickHouse `events_core`，断言带本次唯一标记的 span 已落库。通过即证明「拦截 → 折叠成 span → OTLP 上报 → 落库」全链路工作。
 
-该测试默认 `skip`，只有 `LANGFUSE_LIVE=1`（`test:live` 脚本经 `.env` 自动设置）时才运行，不污染常规 `npm test`。host 与 key 都来自 `.env`；换 Cloud 时把 `.env` 的 `LANGFUSE_HOST` 改成 Cloud 地址、填入对应 key 即可，脚本无需改动。
+该测试默认 `skip`，只有 `LANGFUSE_LIVE=1`（`test:live` 脚本经 `.env` 自动设置）时才运行，不污染常规 `pnpm test`。host 与 key 都来自 `.env`；换 Cloud 时把 `.env` 的 `LANGFUSE_HOST` 改成 Cloud 地址、填入对应 key 即可，脚本无需改动。
 
 ### 1. 无头校验（不启动会话）
 

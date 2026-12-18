@@ -310,7 +310,7 @@ For deployment-level defaults, write them into the profile's own `cordis.patch.y
 ## Development and Testing
 
 ```bash
-npm test
+pnpm test
 # equivalent to
 node tests/report-client.test.mjs && node tests/notify.test.mjs \
   && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs \

@@ -61,7 +61,7 @@ registerConfigBridge(ctx, {
 ## 使用方式
 
 ```bash
-npm install @sduwall/dsh-wall-settings-bridge
+pnpm add @sduwall/dsh-wall-settings-bridge
 ```
 
 插件侧典型写法（`dsh-client-info` / `dsh-wall-notifier` 的 `src/settings-bridge.js`、`src/ui-server.js` 即此形态）：
@@ -90,7 +90,7 @@ ln -s ../../dsh-wall-settings-bridge node_modules/@sduwall/dsh-wall-settings-bri
 跑测试：
 
 ```bash
-npm test   # node tests/bridge.test.mjs
+pnpm test   # node tests/bridge.test.mjs
 ```
 
 ## 版本与兼容

@@ -43,7 +43,7 @@ Before the intranet interfaces are ready, these two public services can run the 
 ### 2. Install Dependencies and Self-check
 
 ```bash
-npm install          # also installs optional nodemailer (needed only for SMTP)
+pnpm install          # also installs optional nodemailer (needed only for SMTP)
 ```
 
 ```powershell
@@ -126,7 +126,7 @@ dsh-wall-notifier:
       method: POST
       token: ''           # credential, role('secret'), never leaves the machine
       timeoutMs: 15000
-    smtp:                 # active when mode: smtp; requires npm install nodemailer
+    smtp:                 # active when mode: smtp; requires pnpm add nodemailer
       preset: custom      # netease-163 | qq | gmail | custom
       host: smtp.intranet.example.com   # explicit config always overrides the preset
       port: 465
@@ -434,12 +434,12 @@ dsh-wall-notifier/
 ```
 
 ```bash
-npm test                  # adapter + signature + plugin + UI all pass (no network, no real credentials)
-npm run test:adapter      # adapter only
-npm run test:signature    # signature only
-npm run test:plugin       # plugin only
-npm run test:ui           # Web backend bridge (22 assertions)
-npm run check             # syntax check of source and tests
+pnpm test                  # adapter + signature + plugin + UI all pass (no network, no real credentials)
+pnpm run test:adapter      # adapter only
+pnpm run test:signature    # signature only
+pnpm run test:plugin       # plugin only
+pnpm run test:ui           # Web backend bridge (22 assertions)
+pnpm run check             # syntax check of source and tests
 node scripts/live-check.mjs          # real-machine self-check; sends nothing
 node scripts/live-check.mjs --send   # really send one email + one group message
 ```

@@ -22,12 +22,12 @@
     "LICENSE"
   ],
   "license": "MIT",
-  "homepage": "https://gitee.com/sduwall/dsh-wall-plugins/tree/main/dsh-langfuse",
-  "bugs": "https://gitee.com/sduwall/dsh-wall-plugins/issues",
+  "homepage": "https://github.com/sduwall/dsh-wall-plugins/tree/main/dsh-langfuse",
+  "bugs": "https://github.com/sduwall/dsh-wall-plugins/issues",
   "author": "sduwall (fork of TtTRz/dsh-langfuse)",
   "repository": {
     "type": "git",
-    "url": "git+https://gitee.com/sduwall/dsh-wall-plugins.git",
+    "url": "git+https://github.com/sduwall/dsh-wall-plugins.git",
     "directory": "dsh-langfuse"
   },
   "keywords": [
@@ -65,9 +65,9 @@
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "check": "biome check . && npm run typecheck && npm run test && npm run build",
-    "prepack": "npm run build",
-    "prepare": "npm run build",
+    "check": "biome check . && pnpm run typecheck && pnpm run test && pnpm run build",
+    "prepack": "pnpm run build",
+    "prepare": "pnpm run build",
     "test:live": "node --env-file=.env ./node_modules/vitest/vitest.mjs run test/live-langfuse.spec.ts",
     "dsh:live": "node scripts/dsh-with-env.mjs"
   },
@@ -87,7 +87,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.8",
-    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis": "~4.1.0",
     "@deepseek-ai/dsh-command-feedback": "0.2.2-rc.5",
     "@deepseek-ai/dsh-error": "0.2.2-rc.5",
     "@deepseek-ai/dsh-invariants": "^0.2.0-rc.2",

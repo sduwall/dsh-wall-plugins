@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/sduwall/dsh-wall-plugins/security/policy
+    about: 请按 SECURITY.md 私下报告安全问题，不要在公开 Issue 中披露。

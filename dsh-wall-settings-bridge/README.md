@@ -56,7 +56,7 @@ All routes accept loopback origins by default; non-loopback requests receive `40
 ## Usage
 
 ```bash
-npm install @sduwall/dsh-wall-settings-bridge
+pnpm add @sduwall/dsh-wall-settings-bridge
 ```
 
 Typical plugin-side usage (the `src/settings-bridge.js` of `dsh-client-info` and `src/ui-server.js` of `dsh-wall-notifier` follow this shape):
@@ -85,7 +85,7 @@ ln -s ../../dsh-wall-settings-bridge node_modules/@sduwall/dsh-wall-settings-bri
 Run the tests:
 
 ```bash
-npm test   # node tests/bridge.test.mjs
+pnpm test   # node tests/bridge.test.mjs
 ```
 
 ## Versioning & Compatibility

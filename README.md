@@ -5,8 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件集合。
-每个插件都是独立 npm 包，保留自己的 `package.json`、锁文件和构建脚本；根目录不引入 pnpm/npm workspace，
-避免不同插件的依赖解析互相干扰——因此每个插件都能单独安装、单独发版、单独打 tag。
+每个插件都是独立 npm 包，保留自己的 `package.json` 与构建脚本；仓库根用 pnpm workspace 统一安装，
+内部共享包在仓内本地链接，各插件仍可单独发版、单独打 tag。
 
 [MIT](./LICENSE) · Node.js ≥ 22 · 适配 DSH `0.2.2-rc.5` 起（统一初始基线）
 
@@ -17,7 +17,7 @@ wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/dee
 | 插件 | npm 包 | 说明 | 适配 |
 | --- | --- | --- | --- |
 | [dsh-langfuse](./dsh-langfuse) | `@sduwall/dsh-langfuse` | Langfuse LLM 可观测：每会话一棵 OTel trace 树，带 Profile / 工作台 / clientId 多租户上下文、反馈打分、子 agent 血缘 | cordis `^4.1.0`、dsh `>=0.2.2-rc.5 <0.3.0` |
-| [dsh-client-info](./dsh-client-info) | `dsh-client-info` | 客户端信息上报：按 LOGIN / HEARTBEAT / CLOSE 上报到 dsh-manager，带设置面板与事件通知 | cordis `^4.1.0`、dsh-settings `>=0.2.2-rc.5 <0.3.0` |
+| [dsh-client-info](./dsh-client-info) | `@sduwall/dsh-client-info` | 客户端信息上报：按 LOGIN / HEARTBEAT / CLOSE 上报到 dsh-manager，带设置面板与事件通知 | cordis `^4.1.0`、dsh-settings `>=0.2.2-rc.5 <0.3.0` |
 | [dsh-wall-notifier](./dsh-wall-notifier) | `@sduwall/dsh-wall-notifier` | 内网邮件 / 消息发送：既是供其他插件调用的 Cordis 服务，也注册为模型工具；带设置面板与通道自检 | cordis `^4.1.0`、dsh `>=0.2.2-rc.5 <0.3.0` |
 | [dsh-wall-settings-bridge](./dsh-wall-settings-bridge) | `@sduwall/dsh-wall-settings-bridge` | **内部共享包**，不是插件：回环校验、JSON 收发、密钥脱敏、`describe`/`mutate` 路由、SSE presence，供带设置面板的插件复用 | 不含插件入口，基线随生态统一为 `0.2.2-rc.5` |
 
@@ -37,7 +37,7 @@ wall 侧自研或 fork 的 [DeepSeek Harness](https://github.com/deepseek-ai/dee
 
 ```bash
 dsh plugin --profile <profile> add @sduwall/dsh-langfuse
-dsh plugin --profile <profile> add dsh-client-info
+dsh plugin --profile <profile> add @sduwall/dsh-client-info
 dsh plugin --profile <profile> add @sduwall/dsh-wall-notifier
 ```
 
@@ -47,7 +47,7 @@ dsh plugin --profile <profile> add @sduwall/dsh-wall-notifier
 ## 目录约定
 
 - 一个插件一个子目录，`package.json` 的 `name` 即发布包名，`files` 只放运行时需要的东西。
-- 锁文件跟插件走（`dsh-langfuse` 用 npm，`dsh-client-info` 用 pnpm），根目录不做统一安装。
+- 包管理器统一使用 **pnpm 11**，依赖在仓库根一次性安装，锁文件统一为根目录的 `pnpm-lock.yaml`。
 - `dsh.compatibility` 记录真机验证过的宿主版本，升级宿主后请同步复验。
 - `dist/`、`node_modules/`、`*.tgz`、`.env` 一律不入库（见 `.gitignore`）。
 
@@ -79,49 +79,40 @@ $env:DSH_CHECK_ENV_DIR="D:\cache\dsh-check-env"; node scripts\verify-dsh-env.mjs
 dsh-settings 及各 `dsh-*` 包均 `0.2.2-rc.5`、schemastery `~3.19.0`）。比基线更高的版本，先跑上面的验证器，
 通过后再把版本补进对应 `package.json` 的 `verifiedDshVersions` —— 不要手写「已验证」。
 
-单独跑：
+单独跑（先在根目录装齐 workspace 依赖，再按包过滤执行）：
 
 ```bash
-cd dsh-langfuse  && npm ci    && npm run check
-cd dsh-client-info && npm install && npm test
-cd dsh-wall-notifier && npm install && npm run check
-cd dsh-wall-settings-bridge && npm test
+pnpm install                                   # 根目录一次装齐全部包（内部共享包本地链接）
+pnpm --filter dsh-langfuse run check
+pnpm --filter dsh-client-info test
+pnpm --filter dsh-wall-notifier run check
+pnpm --filter dsh-wall-settings-bridge test
 ```
 
-`dsh-client-info` 迁入时没有带走原仓的 `node_modules`（原仓是 hoisted 软链），首次使用需在插件目录内自行安装依赖。
-
-**共享包未发布时的本地解析**：`dsh-client-info` / `dsh-wall-notifier` 在 `package.json` 里声明的是
-`"@sduwall/dsh-wall-settings-bridge": "^0.1.1"`，本地开发用链接指向同仓子目录即可（`npm install` / `pnpm install`
-会覆盖该链接，需重建；在共享包发到 registry 之前，直接安装会因 404 失败，链接是唯一可行方式）。
-因此这段时间 `npm ci` / `pnpm install --frozen-lockfile` 也会 404——锁文件里没有（也无法有）这个包。
-等 `@sduwall/dsh-wall-settings-bridge` 发版后，两个插件各跑一次 `npm install` / `pnpm install`
-重新生成锁文件即可恢复。
-
-```powershell
-# Windows
-New-Item -ItemType Junction -Path dsh-client-info\node_modules\@sduwall\dsh-wall-settings-bridge `
-  -Target ..\..\dsh-wall-settings-bridge
-```
-
-```bash
-# macOS / Linux
-ln -s ../../dsh-wall-settings-bridge dsh-client-info/node_modules/@sduwall/dsh-wall-settings-bridge
-```
+**共享包的解析与发布前提**：`dsh-client-info` / `dsh-wall-notifier` 在 `package.json` 里以
+`"@sduwall/dsh-wall-settings-bridge": "workspace:^"` 声明依赖，仓内由 pnpm workspace 自动链接到
+`dsh-wall-settings-bridge/` 子目录，无需手动建 Junction / symlink。`workspace:^` 只在本仓开发与 CI 安装时生效；
+执行 `pnpm publish` 时 pnpm 会把它改写为实际版本范围（如 `^0.1.2`）。下游 `dsh plugin add` 走 pnpm 安装插件包时，
+会自动下载其 `dependencies`——因此 **bridge 必须先发布到与插件相同的 registry**，否则下游解析不到它。
+发布顺序见文末「远端与发布」。
 
 ## 新增插件
 
-在仓库根目录新建子目录，插件自行维护 `package.json` 与锁文件。最低要求（完整包元信息、`LICENSE`、
+在仓库根目录新建子目录，插件自行维护 `package.json`（锁文件由根 workspace 统一生成）。最低要求（完整包元信息、`LICENSE`、
 `CHANGELOG.md`、`dsh.compatibility`、可跑通的 `test`）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 ## 贡献与安全
 
 - 提交前读 [CONTRIBUTING.md](./CONTRIBUTING.md)：目录约定、提交格式、fork 规则、发版流程。
+- 社区交流规范见 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)。
 - 安全问题按 [SECURITY.md](./SECURITY.md) 私下反馈，不要在 Issue 里贴 token、Webhook、MAC 地址。
 
 ## 许可证
 
 [MIT](./LICENSE)。`dsh-langfuse` fork 自 `TtTRz/dsh-langfuse`（MIT），其目录下的 `LICENSE` 保留上游署名；
 其余插件版权归 sduwall。各插件目录下的 `LICENSE` 为最终依据。
+
+各插件的运行时/构建依赖、版本、用途与许可证（含 `@deepseek-ai/*` SDK 的归属说明）见 [DEPENDENCIES.md](./DEPENDENCIES.md)。
 
 ## 远端与发布
 
@@ -134,8 +125,8 @@ git push origin main
 git push github main
 ```
 
-发布按插件单独进行：`cd dsh-<名字> && npm version <major|minor|patch> && npm publish`，
+发布按插件单独进行：`cd dsh-<名字> && pnpm version <major|minor|patch> && pnpm publish`，
 并打 `dsh-<名字>@<version>` 形式的 tag 便于追溯。
 
-**发布顺序**：先发 `@sduwall/dsh-wall-settings-bridge`，再发依赖它的 `dsh-client-info` / `dsh-wall-notifier`。
+**发布顺序**：先发 `@sduwall/dsh-wall-settings-bridge`，再发依赖它的 `@sduwall/dsh-client-info` / `@sduwall/dsh-wall-notifier`。
 共享包改了接口要先升 minor、发版，再回头把插件的依赖范围提上去；共享包只修内部实现时可只升 patch。

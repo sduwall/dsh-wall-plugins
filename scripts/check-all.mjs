@@ -47,12 +47,12 @@ for (const name of plugins) {
     Object.keys(pkg.devDependencies ?? {}).length +
     Object.keys(pkg.peerDependencies ?? {}).length;
   if (depCount > 0 && !existsSync(join(dir, 'node_modules'))) {
-    results.push({ name, status: `跳过：未安装依赖（cd ${name} && npm install）` });
+    results.push({ name, status: `跳过：未安装依赖（在仓库根执行 pnpm install）` });
     continue;
   }
 
-  console.log(`\n=== ${name} · npm run ${script} ===`);
-  const proc = spawnSync('npm', ['run', script], {
+  console.log(`\n=== ${name} · pnpm run ${script} ===`);
+  const proc = spawnSync('pnpm', ['run', script], {
     cwd: dir,
     stdio: 'inherit',
     shell: isWindows,

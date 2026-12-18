@@ -51,8 +51,8 @@ The `export`s above can be persisted in a local `.env` that is auto-loaded for l
 cp .env.example .env      # fill in your LANGFUSE_HOST / public key / secret key
 # .env is gitignored — never committed
 
-npm run test:live                              # one-command verify: intercept → export → persisted
-npm run dsh:live -- --profile langfuse-verify  # launch a real dsh session with the same .env
+pnpm run test:live                              # one-command verify: intercept → export → persisted
+pnpm run dsh:live -- --profile langfuse-verify  # launch a real dsh session with the same .env
 ```
 
 `test:live` injects `.env` via Node's `--env-file`; `dsh:live` uses a small wrapper to inject `.env` into the dsh process (Windows cmd rejects `LANGFUSE_X=1 dsh` prefix assignment, so the wrapper keeps behavior consistent across platforms). Both share the same variable names the `cordis.patch.yml` reads from `process.env.LANGFUSE_*`. Do not rely on `.env` in production — use system env vars or the desktop "Observability" settings tab instead.
@@ -145,8 +145,8 @@ Correlation attributes use this package's own vocabulary (`dsh.turn_idx`, `dsh.s
 ## 🧪 Development
 
 ```sh
-npm run check   # biome + typecheck + vitest (unit & seam integration) + build
-npm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
+pnpm run check   # biome + typecheck + vitest (unit & seam integration) + build
+pnpm run dsh:live -- --profile langfuse-verify   # 用 .env 里的 LANGFUSE_* 起一个真机 dsh
 ```
 
 `dsh:live` 需要先 `cp .env.example .env` 并填好 Langfuse 配置；它只负责把 `.env` 注入环境变量后
@@ -170,12 +170,12 @@ A manual curl to OTLP only proves the Langfuse server can receive — it bypasse
 ```sh
 # Prerequisite: Langfuse is up; plugin dir has cp .env.example .env with keys filled in
 cd dsh-langfuse
-npm run test:live
+pnpm run test:live
 ```
 
 It instantiates a real `DshLangfuseBackend` + cordis Context, feeds a simulated session (turn / step / assistant message), drains on `shutdown`, then queries ClickHouse `events_core` and asserts a span carrying a unique per-run marker landed. A pass proves the whole "intercept → fold into span → OTLP export → persisted" path.
 
-The test is skipped by default; it only runs when `LANGFUSE_LIVE=1` (set automatically via `.env` by the `test:live` script), so it does not pollute a regular `npm test`. Both host and keys come from `.env`; for Cloud, just change `LANGFUSE_HOST` and the keys there — the script itself needs no edits.
+The test is skipped by default; it only runs when `LANGFUSE_LIVE=1` (set automatically via `.env` by the `test:live` script), so it does not pollute a regular `pnpm test`. Both host and keys come from `.env`; for Cloud, just change `LANGFUSE_HOST` and the keys there — the script itself needs no edits.
 
 ### 1. Headless check (no session needed)
 

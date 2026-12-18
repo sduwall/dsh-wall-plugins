@@ -57,7 +57,7 @@ DSH 插件：把内网的**邮件**与**消息发送**接口包装成一种能�
 ### 2. 装依赖并自检
 
 ```bash
-npm install          # 会带上可选的 nodemailer（走 SMTP 才需要）
+pnpm install          # 会带上可选的 nodemailer（走 SMTP 才需要）
 ```
 
 ```powershell
@@ -146,7 +146,7 @@ dsh-wall-notifier:
       method: POST
       token: ''           # 凭据，role('secret')，永不出网
       timeoutMs: 15000
-    smtp:                 # mode: smtp 时生效，需要 npm install nodemailer
+    smtp:                 # mode: smtp 时生效，需要 pnpm add nodemailer
       preset: custom      # netease-163 | qq | gmail | custom
       host: smtp.intranet.example.com   # 显式配置一律覆盖预设
       port: 465
@@ -518,12 +518,12 @@ dsh-wall-notifier/
 ```
 
 ```bash
-npm test                  # 适配层 + 签名 + 插件层 + UI 全部通过（不触网、不需真实凭据）
-npm run test:adapter      # 只跑适配层
-npm run test:signature    # 只跑签名
-npm run test:plugin       # 只跑插件层
-npm run test:ui           # 只跑 Web 后端桥（22 断言）
-npm run check             # 源文件与测试的语法检查
+pnpm test                  # 适配层 + 签名 + 插件层 + UI 全部通过（不触网、不需真实凭据）
+pnpm run test:adapter      # 只跑适配层
+pnpm run test:signature    # 只跑签名
+pnpm run test:plugin       # 只跑插件层
+pnpm run test:ui           # 只跑 Web 后端桥（22 断言）
+pnpm run check             # 源文件与测试的语法检查
 node scripts/live-check.mjs          # 真机自检，不发任何内容
 node scripts/live-check.mjs --send   # 真发一封邮件 + 一条群消息
 ```

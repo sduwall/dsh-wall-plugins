@@ -4,13 +4,13 @@
   "description": "DSH 插件：内网邮件 / 消息发送能力。既作为 Cordis 服务供其他插件调用，也注册为工具供大模型调用",
   "license": "MIT",
   "author": "sduwall",
-  "homepage": "https://gitee.com/sduwall/dsh-wall-plugins/tree/main/dsh-wall-notifier",
+  "homepage": "https://github.com/sduwall/dsh-wall-plugins/tree/main/dsh-wall-notifier",
   "repository": {
     "type": "git",
-    "url": "git@gitee.com:sduwall/dsh-wall-plugins.git",
+    "url": "git+https://github.com/sduwall/dsh-wall-plugins.git",
     "directory": "dsh-wall-notifier"
   },
-  "bugs": "https://gitee.com/sduwall/dsh-wall-plugins/issues",
+  "bugs": "https://github.com/sduwall/dsh-wall-plugins/issues",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -67,7 +67,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",
-    "@sduwall/dsh-wall-settings-bridge": "^0.1.1"
+    "@sduwall/dsh-wall-settings-bridge": "workspace:^"
   },
   "optionalDependencies": {
     "nodemailer": "^6.10.1"
@@ -80,7 +80,7 @@
     "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.3.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis": "~4.1.0",
     "@deepseek-ai/cordis-plugin-loader": "^1.1.0",
     "@deepseek-ai/dsh-host-webserver": "0.2.2-rc.5",
     "@deepseek-ai/dsh-settings": "0.2.2-rc.5",

@@ -3,7 +3,7 @@
  * 不依赖浏览器、不依赖 DSH 宿主：用内存 settings + 收集路由的假 webServer，
  * 把真实 registerUi 挂上去，逐条断言路由 / 脱敏 / 深合并 / 测试 / 自检。
  *
- * 跑法：node tests/ui.test.mjs   或   npm run test:ui
+ * 跑法：node tests/ui.test.mjs   或   pnpm run test:ui
  */
 import assert from 'node:assert'
 import { registerUi } from '../src/ui-server.js'
