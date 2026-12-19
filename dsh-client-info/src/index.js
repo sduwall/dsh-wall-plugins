@@ -13,6 +13,7 @@ import {
 import { EventNotifier } from './notifier.js'
 import { PresenceTracker } from './presence.js'
 import { checkDeskConflict } from './desk-coexist.js'
+import { OidcSession, DEFAULT_ISSUER, DEFAULT_CLIENT_ID } from './oidc-client.js'
 import { isLoopbackRequest, sendJson } from '@sduwall/dsh-wall-settings-bridge'
 
 const require = createRequire(import.meta.url)
@@ -149,6 +150,21 @@ const Notify = Schema.object({
 }).default({})
 
 /**
+ * OIDC 鉴权段（与 dsh-oidc-sso 对齐）。
+ *
+ * 后端资源服务只认 RS256/JWKS 验签的 access_token，不再提供静态共享 token；
+ * 插件在 CLI/headless 场景走口令直登换 access_token，refresh_token 轮换，
+ * 账号口令不落盘。`issuer`/`clientId` 有本地默认值，凭据缺省时插件不连管控端，
+ * 宿主照常工作。
+ */
+const Oidc = Schema.object({
+  issuer: Schema.string().default(DEFAULT_ISSUER),
+  clientId: Schema.string().default(DEFAULT_CLIENT_ID),
+  username: Schema.string().default(undefined),
+  password: Schema.string().role('secret').default(undefined),
+}).default({})
+
+/**
  * 插件配置（Schemastery Schema）。
  *
  * 同一份 Schema 既用于 cordis 组合层（`cordis.patch.yml`），
@@ -157,7 +173,7 @@ const Notify = Schema.object({
  * @typedef {object} Config
  * @property {boolean} enabled 总开关
  * @property {string} serverUrl 服务端地址，如 http://localhost:8080
- * @property {string} token 共享鉴权 Token（请求头 Authorization: Bearer <token>）
+ * @property {object} oidc OIDC 鉴权（issuer/clientId/username/password）
  * @property {string} apiKey 上报携带的 API Key（仅落库审计，不参与鉴权）
  * @property {string} clientId 客户端唯一标识（硬件 MAC）；留空自动探测本机 MAC
  * @property {string} userId 用户 ID
@@ -184,7 +200,7 @@ export const Config = Schema.object({
   // 凭据字段的默认值必须是 `undefined` 而不是 `''`：settings 的 redactSecrets
   // 按 `value !== undefined` 判定「是否已配置」，给空串默认值会把「从没填过」
   // 在界面上显示成「已配置」，等于骗用户。
-  token: volatileField(Schema.string().role('secret').default(undefined)),
+  oidc: volatileField(Oidc),
   apiKey: volatileField(Schema.string().role('secret').default(undefined)),
   clientId: volatileField(Schema.string().default('')),
   userId: volatileField(Schema.string().default('')),
@@ -226,7 +242,27 @@ export const Config = Schema.object({
  * 由 reconcile 按当前窗口状态收敛即可。若把它当关键字段，
  * host→window 切换会在有窗口开着时白白重建一次会话。
  */
-const SESSION_CRITICAL_KEYS = ['enabled', 'serverUrl', 'token', 'clientId', 'heartbeatInterval']
+const SESSION_CRITICAL_KEYS = ['enabled', 'serverUrl', 'oidc', 'clientId', 'heartbeatInterval']
+
+/** OIDC 段内参与「重建会话」判定的子字段（换登录身份/签发方需重建） */
+const OIDC_CRITICAL_KEYS = ['issuer', 'clientId', 'username', 'password']
+
+/**
+ * 判定关键字段是否变化。`oidc` 是对象段，按子字段逐项比较，
+ * 避免普通对象引用每次解包都不同而误判为「变更」。
+ */
+function criticalChanged(previous, current) {
+  for (const key of SESSION_CRITICAL_KEYS) {
+    if (key === 'oidc') {
+      const a = previous.oidc ?? {}
+      const b = current.oidc ?? {}
+      if (OIDC_CRITICAL_KEYS.some((sub) => a[sub] !== b[sub])) return true
+    } else if (previous[key] !== current[key]) {
+      return true
+    }
+  }
+  return false
+}
 
 /**
  * Cordis 插件主体。
@@ -406,6 +442,19 @@ export async function apply(ctx, config) {
     return { coexist }
   }
 
+  /** 按当前配置构造 OIDC 会话（refresh_token 复用内存与落盘状态） */
+  function createOidcSession(current) {
+    const o = current.oidc ?? {}
+    return new OidcSession({
+      issuer: o.issuer,
+      clientId: o.clientId,
+      username: o.username,
+      password: o.password,
+      stateDir,
+      logger: ctx.logger,
+    })
+  }
+
   /** 把配置里与上报身份相关的字段整理成 identity */
   async function buildIdentity(current) {
     const { clientId } = await resolveClientId(stateDir, current.clientId, {
@@ -414,7 +463,7 @@ export async function apply(ctx, config) {
     })
     return {
       clientId,
-      // apiKey 是请求体审计字段，不是鉴权凭据（后端 TokenAuthProvider 明确）
+      // apiKey 是请求体审计字段，不是鉴权凭据（后端 OidcTokenVerifier 只验 Bearer access_token）
       apiKey: current.apiKey,
       userId: current.userId,
       userName: current.userName,
@@ -438,9 +487,10 @@ export async function apply(ctx, config) {
     }
     const identity = await buildIdentity(current)
     const loginTime = new Date()
+    const oidc = createOidcSession(current)
     const client = new ReportClient({
       serverUrl: current.serverUrl,
-      token: current.token,
+      tokenProvider: () => oidc.getAccessToken(),
       identity,
       loginTime,
       logger: ctx.logger,
@@ -449,16 +499,17 @@ export async function apply(ctx, config) {
       retryBaseDelay: current.retryBaseDelay,
     })
 
-    if (!client.ready) {
+    const oidcReady = oidc.configured || oidc.hasStoredRefresh
+    if (!client.ready || !oidcReady) {
       ctx.logger.warn(
-        '[dsh-client-info] serverUrl/token 未配置，跳过上报；' +
+        '[dsh-client-info] serverUrl 或 OIDC 凭据未配置，跳过上报；' +
           `可在 ${settingsHint()} 的 dsh-client-info 段填写后保存，无需重启`,
       )
       // 配置不完整也算一次失败：持续拿不到数据同样是故障，值得让管理员知道
       void notifier.report({
         reportType: 'LOGIN',
         ok: false,
-        message: 'serverUrl/token 未配置，已跳过上报',
+        message: 'serverUrl/OIDC 凭据未配置，已跳过上报',
         identity,
       })
       return
@@ -480,6 +531,7 @@ export async function apply(ctx, config) {
     // 使该开关在会话保持不变的前提下也能热更新生效。
     const active = {
       client,
+      oidc,
       loginTime,
       loginReported,
       stopTimer: () => {},
@@ -585,8 +637,7 @@ export async function apply(ctx, config) {
         presence.graceMs = Math.max(0, (current.windowGraceSec ?? 10) * 1000)
 
         // 首次安装、或关键字段变化 → 重建会话
-        const mustRestart =
-          previous === null || SESSION_CRITICAL_KEYS.some((key) => previous[key] !== current[key])
+        const mustRestart = previous === null || criticalChanged(previous, current)
         if (mustRestart) {
           if (previous !== null) {
             ctx.logger.info('[dsh-client-info] 配置已变更，重建上报会话')
@@ -672,13 +723,15 @@ export async function apply(ctx, config) {
         // 连接测试：拿当前已保存的配置发一次真实 LOGIN，把后端返回的业务码交回界面
         probe: async () => {
           const current = source()
-          if (!current.serverUrl || !current.token) {
-            return { reachable: false, message: '请先填写服务端地址与 Token 并保存' }
+          const oidc = createOidcSession(current)
+          const oidcReady = oidc.configured || oidc.hasStoredRefresh
+          if (!current.serverUrl || !oidcReady) {
+            return { reachable: false, message: '请先填写服务端地址与 OIDC 登录凭据并保存' }
           }
           const identity = await buildIdentity(current)
           const probeClient = new ReportClient({
             serverUrl: current.serverUrl,
-            token: current.token,
+            tokenProvider: () => oidc.getAccessToken(),
             identity,
             loginTime: new Date(),
             logger: ctx.logger,

@@ -15,7 +15,7 @@
 
 ## 日志与凭据
 
-本仓插件会读写上报地址、共享 token、SMTP 与群机器人凭据等信息：
+本仓插件会读写上报地址、OIDC access/refresh 令牌、SMTP 与群机器人凭据等信息：
 
 - 提交 Issue 前请脱敏：token、密码、Webhook 地址、MAC 地址、内网 IP、真实收件人。
 - 不要提交 `settings.yaml`、`.env`、profile 目录下的实际配置。仓库 `.gitignore` 已忽略 `.env` 一族。

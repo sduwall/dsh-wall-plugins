@@ -193,6 +193,31 @@ function findButton(tree, label) {
   )
 }
 
+/** 按 label 文本定位同一行内的输入框（label 与 input 同为外层 div 的 children） */
+function findLabeledInput(node, labelText) {
+  let found
+  const walk = (current) => {
+    if (found) return
+    if (Array.isArray(current)) {
+      current.forEach(walk)
+      return
+    }
+    if (!current || typeof current !== 'object') return
+    const kids = current.children ?? []
+    const label = kids.find((child) => typeof child === 'object' && collectText(child).join('').includes(labelText))
+    if (label) {
+      const input = kids.find((child) => typeof child === 'object' && child.type === 'input')
+      if (input) {
+        found = input
+        return
+      }
+    }
+    kids.forEach(walk)
+  }
+  walk(node)
+  return found
+}
+
 /**
  * 在 VM 沙箱里加载 bundle，注入迷你 React 与可编程的 fetch 桩。
  *
@@ -242,7 +267,7 @@ function describeResponse(overrides = {}) {
         ...overrides,
       },
       user: { serverUrl: 'http://127.0.0.1:8080' },
-      secrets: [{ key: 'token', set: true }],
+      secrets: [{ path: ['oidc', 'password'], set: true }],
       revision: 'rev-1',
     },
   }
@@ -392,8 +417,7 @@ test('未被挡住时显示常驻提醒而不是阻塞块', async () => {
   assert.equal(findButton(view.tree, '重新检测'), undefined)
 })
 
-test('NotifyPanel 可独立渲染，改动后重渲染 Hook 数量稳定', async () => {
-  const { exports, mount } = loadBundle(() => jsonOk({ ok: true }))
+test('NotifyPanel 可独立渲染，改动后重渲染 Hook 数量稳定', async () => {  const { exports, mount } = loadBundle(() => jsonOk({ ok: true }))
   const view = mount(exports.NotifyPanel, {
     value: { notify: { enabled: true } },
     revision: 'rev-1',
@@ -423,4 +447,39 @@ test('NotifyPanel 可独立渲染，改动后重渲染 Hook 数量稳定', async
     (node) => node.type === 'input' && node.props.value === '[PROD]',
   )
   assert.ok(after, '草稿值应回填到输入框')
+})
+
+test('OIDC 段字段正常渲染，保存时作为整块对象写回（密码留空保持不变）', async () => {
+  const payload = describeResponse()
+  payload.value.value.oidc = {
+    issuer: 'http://127.0.0.1:9000',
+    clientId: 'wall-harness-desk',
+    username: 'deskuser',
+  }
+  const { exports, mount, calls } = loadBundle((url) =>
+    url.endsWith('/mutate') ? jsonOk({ ok: true, value: payload.value, writable: true }) : jsonOk(payload),
+  )
+  const view = mount(exports.ClientInfoSection)
+  await view.flushEffects()
+
+  const text = collectText(view.tree).join('')
+  assert.match(text, /OIDC 签发方/)
+  assert.match(text, /OIDC 客户端 ID/)
+  assert.match(text, /OIDC 登录账号/)
+  assert.match(text, /OIDC 登录密码/)
+
+  // 改账号草稿后保存：oidc 段应整块写回，保留未改动的 issuer / clientId
+  const input = findLabeledInput(view.tree, 'OIDC 登录账号')
+  assert.ok(input, '应能找到 OIDC 账号输入框')
+  input.props.onChange({ target: { value: 'newname' } })
+  await findButton(view.tree, '保存').props.onClick()
+  await view.flushEffects()
+
+  const mutate = calls.find((call) => call.url.endsWith('/mutate'))
+  assert.ok(mutate, '保存应调用 mutate')
+  const oidcOp = mutate.body.ops.find((op) => op.path[0] === 'oidc')
+  assert.ok(oidcOp, 'oidc 段应作为整块对象写回单级路径')
+  assert.equal(oidcOp.value.username, 'newname')
+  assert.equal(oidcOp.value.issuer, 'http://127.0.0.1:9000')
+  assert.equal(oidcOp.value.clientId, 'wall-harness-desk')
 })

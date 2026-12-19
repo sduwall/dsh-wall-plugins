@@ -26,7 +26,7 @@ const Secret = () => Schema.string().role('secret').default(undefined)
 const TestConfig = Schema.object({
   enabled: Schema.boolean().default(true),
   serverUrl: Schema.string().default(''),
-  token: Secret(),
+  password: Secret(),
   apiKey: Secret(),
   userName: Schema.string().default(''),
   heartbeatInterval: Schema.number().default(300).min(10),
@@ -70,18 +70,18 @@ async function startHarness(options = {}) {
 
 test('describe 返回脱敏视图：secret 原文永不回传，只报告是否已配置', async () => {
   const { root, call } = await startHarness({
-    doc: { 'dsh-client-info': { serverUrl: 'http://x:8080', token: 'super-secret', userName: '张三' } },
+    doc: { 'dsh-client-info': { serverUrl: 'http://x:8080', password: 'super-secret', userName: '张三' } },
   })
   try {
     const { status, json } = await call('/describe')
     assert.equal(status, 200)
     assert.equal(json.ok, true)
     const body = JSON.stringify(json)
-    assert.equal(body.includes('super-secret'), false, 'token 原文绝不能出现在响应中')
+    assert.equal(body.includes('super-secret'), false, '密码原文绝不能出现在响应中')
     assert.equal(json.value.value.userName, '张三', '非 secret 字段应正常返回')
     // secrets 只描述「是否已设置」
-    const tokenSlot = json.value.secrets.find((s) => String(s.path) === 'token')
-    assert.equal(tokenSlot.set, true)
+    const passwordSlot = json.value.secrets.find((s) => String(s.path) === 'password')
+    assert.equal(passwordSlot.set, true)
     const apiKeySlot = json.value.secrets.find((s) => String(s.path) === 'apiKey')
     assert.equal(apiKeySlot.set, false, '未配置的 secret 应报告 set:false')
     assert.equal(typeof json.value.revision, 'number')
@@ -114,12 +114,12 @@ test('mutate 写入 secret 后仍不回传原文', async () => {
   try {
     const before = await call('/describe')
     const write = await call('/mutate', {
-      ops: [{ op: 'set', path: ['token'], value: 'brand-new-token' }],
+      ops: [{ op: 'set', path: ['password'], value: 'brand-new-password' }],
       expectedRevision: before.json.value.revision,
     })
     assert.equal(write.json.ok, true)
-    assert.equal(JSON.stringify(write.json).includes('brand-new-token'), false)
-    const slot = write.json.value.secrets.find((s) => String(s.path) === 'token')
+    assert.equal(JSON.stringify(write.json).includes('brand-new-password'), false)
+    const slot = write.json.value.secrets.find((s) => String(s.path) === 'password')
     assert.equal(slot.set, true, '写入后应报告已配置')
   } finally {
     await root.fiber.dispose()
@@ -286,7 +286,7 @@ test('toWireView 保留 UI 需要的字段', () => {
     value: { a: 1 },
     user: { a: 1 },
     base: {},
-    secrets: [{ path: ['token'], set: true }],
+    secrets: [{ path: ['password'], set: true }],
     revision: 7,
     schema: { type: 'object' },
   })

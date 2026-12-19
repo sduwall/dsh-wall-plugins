@@ -12,17 +12,17 @@ A DSH (DeepSeek Harness) plugin that reports client information to the **dsh-man
 
 ## Server Contract
 
-It integrates with `dsh-manager-backend`; the source of truth is the backend (`ReportController` / `ReportRequest` / `TokenAuthProvider`):
+It integrates with `dsh-manager-backend`; the source of truth is the backend (`ReportController` / `ReportRequest` / `OidcTokenVerifier`):
 
 ```
 POST /api/v1/client/session/report
 Content-Type: application/json;charset=UTF-8
-Authorization: Bearer <shared token>
+Authorization: Bearer <OIDC access_token>
 ```
 
 Three hard constraints that **must** be followed; violating them is rejected directly by the backend:
 
-1. **Authentication uses a shared Token** via `Authorization: Bearer <token>`, which must match the backend `security.auth.token` (default `dsh-manager-token-2026`). A mismatch returns `40101`. The backend also provides `POST /api/v1/auth/login` (username/password exchange for the same token), but the token is a fixed static value, so this plugin can be configured directly without a login exchange.
+1. **Authentication uses an OIDC access_token** via `Authorization: Bearer <access_token>`, verified by the backend `OidcTokenVerifier` (RS256 + JWKS signature check, `iss`/`aud`/`exp`/`sub` validated). There is no static shared token. In a CLI/headless context the plugin performs a password grant (`/password_login` + PKCE) to obtain the token, then rotates it with a `refresh_token`; the account/password is never persisted, only the refresh_token is kept on disk. A missing/expired or unverifiable token returns `40101`.
 2. **`clientId` must be a hardware MAC address** (backend `MacUtils`), accepting `AA:BB:CC:DD:EE:FF` / `AA-BB-CC-DD-EE-FF` / `AABBCCDDEEFF`. Any other form (e.g. a UUID) returns `40001`.
 3. **`apiKey` is not an authentication credential**; it is only an audit field in the request body (persisted for traceability) and may be left empty.
 
@@ -32,7 +32,7 @@ Responses are always `HTTP 200` + `{ code, message, data }`; business results ar
 | --- | --- | --- |
 | `0` | Success | Normal |
 | `40001` | Parameter validation failed | **No retry**; WARN and prompt to check MAC / userIp / clientVersion |
-| `40101` | Authentication failed | **No retry**; WARN and prompt to verify `security.auth.token` |
+| `40101` | Authentication failed | **No retry**; WARN and prompt to check OIDC `issuer`/`clientId`/`username`/`password` or an expired/refresh-failed token |
 | `40401` | Session does not exist | Automatically resend one LOGIN to rebuild the session, then retry this report |
 | `40402` | Model does not exist | Unrelated to the reporting path (model management API); included only in the constant table |
 | `50001` | Internal server error | Exponential-backoff retry (default 3 attempts) |
@@ -106,14 +106,18 @@ In the settings UI "Report parameters" tab you can switch `session lifecycle fol
 
 ## Runtime Configuration (Recommended)
 
-The plugin registers the `dsh-client-info` namespace through DSH's `settings` service, so **all configuration items such as `serverUrl` / `token` can be changed at runtime and take effect immediately without restarting DSH**.
+The plugin registers the `dsh-client-info` namespace through DSH's `settings` service, so **all configuration items such as `serverUrl` / OIDC credentials can be changed at runtime and take effect immediately without restarting DSH**.
 
 Edit `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`):
 
 ```yaml
 dsh-client-info:
   serverUrl: http://your-dsh-manager:8080
-  token: dsh-manager-token-2026   # backend security.auth.token
+  oidc:
+    issuer: http://127.0.0.1:9000
+    clientId: wall-harness-desk
+    username: deskuser
+    password: '********'
   userName: zhangsan
   department: R&D
   heartbeatInterval: 300
@@ -121,7 +125,7 @@ dsh-client-info:
 
 After saving, `dsh-settings-file` watches the document and hot-publishes it; the plugin then applies the new configuration:
 
-- **Changes to `enabled` / `serverUrl` / `token` / `clientId` / `heartbeatInterval`**: these determine session identity and cadence, so the plugin **CLOSEs the old session before LOGINing a new one**, ensuring no permanently-online stale record remains on the server.
+- **Changes to `enabled` / `serverUrl` / `oidc` / `clientId` / `heartbeatInterval`**: these determine session identity and cadence, so the plugin **CLOSEs the old session before LOGINing a new one**, ensuring no permanently-online stale record remains on the server.
 - **Changes to other fields** (user info, `requestTimeout`, `maxAttempts`, `retryBaseDelay`, `reportOnClose`, `reportOnlineDuration`): **hot-updated in place without changing the session**, so changing a name does not create an extra session on the server.
 
 Configuration is resolved in three layers (later overrides earlier): Schema defaults → cordis bundle layer (`cordis.patch.yml`) → user layer (`settings.yaml`). The bundle layer is therefore suitable for deployment-level defaults, while the user layer is for addresses and credentials that may change at any time. Writes to the user layer go through the same `Config` Schema validation: an invalid value (e.g. `heartbeatInterval: 1`) is rejected and the previous valid value is retained, so the plugin does not crash.
@@ -132,13 +136,13 @@ Configuration is resolved in three layers (later overrides earlier): Schema defa
 
 The plugin registers a `settings.section` top-level page "Client reporting", with an entry in the DSH settings panel side navigation (after "Models" and "Agent presets"). The UI is rendered by the browser bundle (`lib/client.js`) and reads/writes configuration through a host-side self-built loopback config bridge:
 
-- Route prefix `/api/dsh-client-info` (`describe` / `mutate` / `probe` / `notify-test`, plus the SSE long connection `GET /presence` for window liveness in `window` mode), accepting only local loopback origins (`127.0.0.1` / `::1`); even on a deployment bound to `0.0.0.0`, the token is not exposed to the LAN.
-- **Credentials never leave the machine**: `token` / `apiKey` use `role('secret')`; `describe` only returns "configured / not configured", and the plaintext is used inside the host process only for reporting.
+- Route prefix `/api/dsh-client-info` (`describe` / `mutate` / `probe` / `notify-test`, plus the SSE long connection `GET /presence` for window liveness in `window` mode), accepting only local loopback origins (`127.0.0.1` / `::1`); even on a deployment bound to `0.0.0.0`, the credentials are not exposed to the LAN.
+- **Credentials never leave the machine**: `oidc.password` / `apiKey` use `role('secret')`; `describe` only returns "configured / not configured", and the plaintext is used inside the host process only for reporting. Only the OIDC refresh_token is persisted on disk (never the account password).
 - Writes are field-level `set` / `unset` with an `revision` optimistic lock, so concurrent edits from the file and the UI do not overwrite each other; validation failures and revision conflicts return `ok:false`, and the UI keeps the draft for correction.
 - "Test connection" uses the **saved** configuration to perform one real LOGIN from the host, returning the backend business code verbatim to the UI (only one attempt, no retry backoff).
 - The "overridden" badge indicates that a field comes from the user layer rather than a deployment default; clearing a text box and saving issues `unset`, falling back to the bundle layer.
 
-After saving, the same hot-reload path as `settings.yaml` applies: changing session-key fields such as `serverUrl` / `token` CLOSEs then LOGINs, while changing user info updates in place without creating a new session.
+After saving, the same hot-reload path as `settings.yaml` applies: changing session-key fields such as `serverUrl` / `oidc` CLOSEs then LOGINs, while changing user info updates in place without creating a new session.
 
 > Limitation: the settings UI relies on the local browser accessing the DSH web service (loopback validation). When accessing the GUI remotely, configuration cannot be saved; use `$DSH_HOME/settings.yaml` instead.
 
@@ -187,7 +191,7 @@ dsh-client-info  ──ctx.dshWallNotifier.sendMail──▶  dsh-wall-notifier 
 | `login` | LOGIN report succeeded (session established) | On |
 | `heartbeat` | HEARTBEAT report succeeded | **Off** (one email every 5 minutes would be spam) |
 | `close` | CLOSE report succeeded (normal DSH shutdown / plugin reload / closing the page window in `window` mode) | On |
-| `failure` | Any report failure (including missing `serverUrl`/`token`) | On |
+| `failure` | Any report failure (including missing `serverUrl`/OIDC credentials) | On |
 
 ### Switches and Rate Limiting
 
@@ -216,7 +220,7 @@ dsh plugin --profile <profile> add ./dsh-client-info
 
 `dsh plugin` forwards to pnpm and, after a successful install, automatically appends dependencies declaring `dsh.bundle` to the `dsh.profile.bundles` layer list.
 
-The factory defaults for `serverUrl` / `token` are empty; the plugin then loads normally but only prints a WARN and skips all reporting, so installation itself produces no outbound requests and does not slow startup.
+The factory defaults for `serverUrl` / OIDC credentials are empty; the plugin then loads normally but only prints a WARN and skips all reporting, so installation itself produces no outbound requests and does not slow startup.
 
 ### Dependency Version Compatibility (Verified on Real Machines)
 
@@ -247,7 +251,10 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
 | `serverUrl` | `''` | Server address without path, e.g. `http://localhost:8080`; **empty skips all reporting** |
-| `token` | `''` | Shared auth token, sent as `Authorization: Bearer <token>`; must match backend `security.auth.token`; **empty skips all reporting** |
+| `oidc.issuer` | `http://127.0.0.1:9000` | OIDC IdP issuer; discovery is fetched from `<issuer>/.well-known/openid-configuration` |
+| `oidc.clientId` | `wall-harness-desk` | Registered public client ID (PKCE public client, no secret) |
+| `oidc.username` | `''` | Account used for the password grant (headless/CLI login); **empty skips all reporting** |
+| `oidc.password` | `''` | Account password (`role('secret')`, never persisted; only the refresh_token is kept on disk) |
 | `apiKey` | `''` | API key carried with reports; **audit-only, not used for auth**, may be empty |
 | `clientId` | `''` | Unique client identifier, **must be a MAC address**; empty auto-detects the local NIC MAC |
 | `userId` / `userName` / `department` / `tenantId` | `''` | User/organization info carried with reports |
@@ -278,7 +285,11 @@ For deployment-level defaults, write them into the profile's own `cordis.patch.y
   config:
     enabled: true
     serverUrl: http://your-dsh-manager:8080
-    token: dsh-manager-token-2026   # backend security.auth.token
+    oidc:
+      issuer: http://127.0.0.1:9000
+      clientId: wall-harness-desk
+      username: deskuser
+      password: '********'
     apiKey: ak-prod-001             # optional, audit only
     userId: u1001
     userName: zhangsan
@@ -312,8 +323,9 @@ For deployment-level defaults, write them into the profile's own `cordis.patch.y
 ```bash
 pnpm test
 # equivalent to
-node tests/report-client.test.mjs && node tests/notify.test.mjs \
-  && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs \
+node tests/report-client.test.mjs && node tests/oidc-client.test.mjs \
+  && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs \
+  && node tests/desk-coexist.test.mjs && node tests/client-bundle.test.mjs \
   && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs
 ```
 
@@ -329,7 +341,7 @@ Test intent:
 - **Client bundle tests**: execute the browser bundle in a VM sandbox, verifying the `__ModuleLoader__` handshake id, `inject` (a missing `slots` causes the bundle to FAIL at real runtime) and `settings.section` slot registration. It only checks the handshake and export contract, not component functions.
 - **Client render tests**: use a minimal React (~100 lines) to actually render `ClientInfoSection` and `NotifyPanel`, and **enforce that the number of Hooks across two renders of the same component is identical** — the React #310 / #300 rule. The direct reason: `useState` was once written after two early `return`s (`loading` / `unavailable`); the full suite stayed green, but the user opened the settings page to a blank white screen (slot entry crashed). Cases cover the loading→ready transition, switching among three tabs, draft retention across tabs, and degraded rendering when the config bridge is unavailable.
 - **Event-notification tests**: no send when the master switch is off, no send for unchecked events, consecutive-failure threshold, same-event cooldown, channel selection, omitting `to` when recipients are empty, and degrading to WARN when the send implementation throws. The "do not send" branches are deliberately covered: spam is more annoying than missing a notification, and "state must still advance when not sending" is a prerequisite for thresholds and cooldown to work.
-- **Lifecycle smoke tests** (including notification integration): drive the plugin in a **real Cordis context**, with a mock server replicating the backend Bearer auth, MAC validation and per-type required-field validation. Hand-written mock `ctx` is deliberately avoided — mocks would provide properties such as `ctx.baseDir` and `ctx.setInterval` that DSH does not expose, masking fatal failures such as the plugin failing to load directly at runtime. One case specifically asserts that activation time is not slowed when the server is unreachable. The notification part `provide`s a fake `dshWallNotifier` service to verify the inter-plugin service channel is wired correctly — service name, call signature, event timing, and that reporting works normally when the plugin is not installed.
+- **Lifecycle smoke tests** (including notification integration): drive the plugin in a **real Cordis context**, with a mock OIDC IdP (discovery / password login / token exchange) and a mock server replicating the backend Bearer validation, MAC validation and per-type required-field validation. Hand-written mock `ctx` is deliberately avoided — mocks would provide properties such as `ctx.baseDir` and `ctx.setInterval` that DSH does not expose, masking fatal failures such as the plugin failing to load directly at runtime. One case specifically asserts that activation time is not slowed when the server is unreachable. The notification part `provide`s a fake `dshWallNotifier` service to verify the inter-plugin service channel is wired correctly — service name, call signature, event timing, and that reporting works normally when the plugin is not installed.
 
 ## Directory Structure
 

@@ -50,7 +50,7 @@ function loadBundle() {
 
 test('bundle 以插件包名注册 __ModuleLoader__ 握手', () => {
   const { handoff } = loadBundle()
-  assert.equal(handoff.id, 'dsh-client-info')
+  assert.equal(handoff.id, '@sduwall/dsh-client-info')
   assert.equal(typeof handoff.factory, 'function')
 })
 

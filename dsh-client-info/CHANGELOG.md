@@ -2,6 +2,20 @@
 
 本插件遵循 [Semantic Versioning](https://semver.org/spec/v2.0.0.html)。
 
+## Unreleased
+
+- **鉴权模型由静态共享 Token 切换为 OIDC**：后端 `ReportController` 已切到 `OidcTokenVerifier`
+  （RS256 + JWKS 验签，校验 `iss`/`aud`/`exp`/`sub`），不再接受静态 Bearer token。
+  插件新增 `src/oidc-client.js`：拉取 discovery 文档、走口令直登（`/password_login` + PKCE S256）
+  换取令牌，用 `refresh_token` 轮换；refresh 失效回退直登，无凭据时返回 null 不阻断宿主。
+- 配置 Schema 移除顶层 `token`，改为 `oidc` 段（`issuer` / `clientId` / `username` / `password`）；
+  账号口令不落盘，磁盘仅保存 refresh_token（`$DSH_HOME/dsh-client-info-oidc.json`）。
+- 新增 `tests/oidc-client.test.mjs`（PKCE / discovery / 落盘不落口令 / 内存复用 / refresh 优先 /
+  失败回退 / 无凭据 null / 并发去重 / logout）；生命周期冒烟测试补 mock OIDC IdP 端点。
+- 真机加载修复：`cordis.patch.yml` 条目 `name` 由非作用域短名 `dsh-client-info` 改为
+  scoped 包名 `@sduwall/dsh-client-info`；此前真实宿主按短名解析包会报 `ERR_MODULE_NOT_FOUND`，
+  插件无法激活。
+
 ## 0.1.3
 
 - **DSH 兼容基线统一到 `0.2.2-rc.5`**：`dsh.compatibility` 新增 `baselineDsh`，

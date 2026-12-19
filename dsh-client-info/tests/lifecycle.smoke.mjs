@@ -34,6 +34,21 @@ function plainConfig(input) {
   }
   return unwrap(plugin.Config(input))
 }
+
+/**
+ * 桩 OIDC 配置段：指向模拟后端（它同时充当桩 IdP）。
+ * 直登凭据在桩端点不校验，仅用于让 OidcSession 走完整直登/兑换流程。
+ */
+function mockOidc(port) {
+  return {
+    oidc: {
+      issuer: `http://127.0.0.1:${port}`,
+      clientId: 'wall-harness-desk',
+      username: 'deskuser',
+      password: 'mock-password',
+    },
+  }
+}
 import { REPORT_PATH, isValidMac, detectNetworkIdentity } from '../src/report-client.js'
 
 /**
@@ -46,7 +61,7 @@ import { REPORT_PATH, isValidMac, detectNetworkIdentity } from '../src/report-cl
  * 对未声明 inject 的服务访问抛错。
  */
 
-const TOKEN = 'dsh-manager-token-2026'
+const TOKEN = 'mock-access-token'
 
 /**
  * 把 Config 里的 volatile 包装还原成普通值。
@@ -74,16 +89,39 @@ async function startMockServer(options = {}) {
   const requests = []
   const sessions = new Set()
   const server = http.createServer((req, res) => {
+    const base = `http://127.0.0.1:${server.address().port}`
+    // 桩 OIDC discovery（与 dsh-oidc-sso 同构，供 OidcSession 拉取端点）
+    if (req.method === 'GET' && req.url.includes('openid-configuration')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(
+        JSON.stringify({
+          issuer: base,
+          authorization_endpoint: `${base}/authorize`,
+          token_endpoint: `${base}/token`,
+          userinfo_endpoint: `${base}/userinfo`,
+        }),
+      )
+    }
     let body = ''
     req.on('data', (chunk) => (body += chunk))
     req.on('end', () => {
+      // 桩 OIDC 授权码直登：返回一次性授权码
+      if (req.url.includes('/password_login')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ code: 'mock-code-1', state: 'x' }))
+      }
+      // 桩 OIDC token 端点：授权码兑换 / refresh_token 轮换都返回固定 access_token
+      if (req.url.includes('/token')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ access_token: TOKEN, refresh_token: 'rt-mock', expires_in: 3600, token_type: 'Bearer' }))
+      }
       const parsed = JSON.parse(body)
       requests.push({ url: req.url, headers: req.headers, body: parsed })
       const reply = (code, message) => {
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ code, message, data: null }))
       }
-      // 鉴权：Authorization: Bearer <token>（后端 TokenAuthProvider）
+      // 鉴权：Authorization: Bearer <OIDC access_token>（后端 OidcTokenVerifier RS256/JWKS 验签）
       if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(40101, '鉴权失败')
       // 公共校验：clientId 必须是合法 MAC（后端 MacUtils）
       if (!isValidMac(parsed.clientId)) return reply(40001, 'clientId 必须为合法 MAC 地址')
@@ -135,7 +173,7 @@ test('插件在真实 Cordis 上下文中激活上报 LOGIN，卸载上报 CLOSE
     // Schema 校验默认值
     const config = plainConfig({
       serverUrl: `http://127.0.0.1:${port}`,
-      token: TOKEN,
+      ...mockOidc(port),
       apiKey: 'ak-smoke',
     })
     // 0.1.7+/0.2.x 的 Config 字段是 volatile 包装，断言前先解包
@@ -198,7 +236,7 @@ test('心跳按 heartbeatInterval 周期上报 HEARTBEAT 且被后端接受', as
     // 这里挂载同一个 apply/inject，但不带 Config Schema，从而只绕过校验、
     // 仍在真实 Cordis fiber 与真实 inject 守卫下运行。
     const config = {
-      ...plainConfig({ serverUrl: `http://127.0.0.1:${port}`, token: TOKEN, apiKey: 'ak-hb' }),
+      ...plainConfig({ serverUrl: `http://127.0.0.1:${port}`, ...mockOidc(port), apiKey: 'ak-hb' }),
       heartbeatInterval: 0.05,
     }
     const fiber = await root.plugin(
@@ -234,7 +272,7 @@ test('reportOnlineDuration=false 时在线时长固定上报 0', async () => {
     const config = {
       ...plainConfig({
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         reportOnlineDuration: false,
       }),
       heartbeatInterval: 0.05,
@@ -269,7 +307,7 @@ test('后端关闭心跳补建时，心跳遇 40401 会自愈（补发 LOGIN 后
 
   try {
     const config = {
-      ...plainConfig({ serverUrl: `http://127.0.0.1:${port}`, token: TOKEN }),
+      ...plainConfig({ serverUrl: `http://127.0.0.1:${port}`, ...mockOidc(port) }),
       heartbeatInterval: 0.05,
     }
     const fiber = await root.plugin(
@@ -289,11 +327,11 @@ test('后端关闭心跳补建时，心跳遇 40401 会自愈（补发 LOGIN 后
   }
 })
 
-test('缺失 serverUrl/token 时插件正常加载但跳过上报', async () => {
+test('缺失 serverUrl/OIDC 凭据时插件正常加载但跳过上报', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-client-info-lc2-'))
   const root = await createRoot(home)
   try {
-    // 只配 serverUrl 不配 token 也应跳过（否则必然 40101）
+    // 只配 serverUrl 不配 OIDC 凭据也应跳过（否则必然 40101）
     const fiber = await root.plugin(plugin, plainConfig({ enabled: true, serverUrl: 'http://127.0.0.1:1' }))
     assert.equal(fiber._error, undefined)
     await fiber.dispose()
@@ -313,7 +351,6 @@ test('enabled=false 时插件不上报且可正常卸载', async () => {
     const fiber = await root.plugin(plugin, plainConfig({
       enabled: false,
       serverUrl: 'http://127.0.0.1:1',
-      token: TOKEN,
     }))
     assert.equal(fiber._error, undefined)
     await fiber.dispose()
@@ -341,7 +378,6 @@ test('服务端不可达时插件不阻塞激活与卸载（启动不被拖慢�
     // 192.0.2.0/24 是 TEST-NET-1，保证不可路由
     const config = plainConfig({
       serverUrl: 'http://192.0.2.1:9',
-      token: TOKEN,
       requestTimeout: 300,
       maxAttempts: 2,
       retryBaseDelay: 0,
@@ -390,7 +426,7 @@ test('接入 dsh-wall-notifier 后，下线事件按配置发出邮件', async (
       plugin,
       plainConfig({
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         userName: 'zhangsan',
         notify: {
           enabled: true,
@@ -428,7 +464,6 @@ test('上报失败触发 failure 通知并带上失败原因', async () => {
       plugin,
       plainConfig({
         serverUrl: 'http://192.0.2.1:9',
-        token: TOKEN,
         requestTimeout: 300,
         maxAttempts: 1,
         retryBaseDelay: 0,
@@ -460,7 +495,7 @@ test('未安装 dsh-wall-notifier 时插件照常上报（通知降级为跳过�
       plugin,
       plainConfig({
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         notify: { enabled: true, events: { login: true, close: true }, minIntervalSec: 0 },
       }),
     )
@@ -488,7 +523,7 @@ test('notify.enabled=false 时不产生任何通知', async () => {
       plugin,
       plainConfig({
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         // 默认值：enabled=false，事件全勾也应当一条不发
         notify: { events: { login: true, heartbeat: true, close: true, failure: true } },
       }),
@@ -549,10 +584,10 @@ async function createRootWithSettings(home, doc) {
   return root
 }
 
-test('serverUrl/token 可在运行时通过 settings 修改并即时生效（无需重启）', async () => {
+test('serverUrl/OIDC 凭据可在运行时通过 settings 修改并即时生效（无需重启）', async () => {
   const { requests, server, port } = await startMockServer()
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-client-info-set-'))
-  // 出厂惰性：组合层不带 serverUrl/token，启动后不上报
+  // 出厂惰性：组合层不带 serverUrl/OIDC 凭据，启动后不上报
   const root = await createRootWithSettings(home, {})
 
   try {
@@ -563,12 +598,12 @@ test('serverUrl/token 可在运行时通过 settings 修改并即时生效（无
     assert.equal(fiber._error, undefined, `插件加载失败：${fiber._error?.message}`)
     // 未配置 → 不产生任何请求
     await new Promise((resolve) => setTimeout(resolve, 150))
-    assert.equal(requests.length, 0, '未配置 serverUrl/token 时不应上报')
+    assert.equal(requests.length, 0, '未配置 serverUrl/OIDC 凭据时不应上报')
 
-    // 用户在 settings 中填入服务端地址与 token → 应立即建立会话
+    // 用户在 settings 中填入服务端地址与 OIDC 凭据 → 应立即建立会话
     await root.settings.update('dsh-client-info', {
       serverUrl: `http://127.0.0.1:${port}`,
-      token: TOKEN,
+      ...mockOidc(port),
       heartbeatInterval: 10,
     })
     await waitFor(() => requests.some((r) => r.body.reportType === 'LOGIN'))
@@ -591,7 +626,7 @@ test('切换 serverUrl 会先 CLOSE 旧会话再 LOGIN 新会话', async () => {
   const b = await startMockServer()
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-client-info-switch-'))
   const root = await createRootWithSettings(home, {
-    'dsh-client-info': { serverUrl: `http://127.0.0.1:${a.port}`, token: TOKEN },
+    'dsh-client-info': { serverUrl: `http://127.0.0.1:${a.port}`, ...mockOidc(a.port) },
   })
 
   try {
@@ -620,7 +655,7 @@ test('仅改用户信息时热更新生效且不制造新会话', async () => {
   const { requests, server, port } = await startMockServer()
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-client-info-hot-'))
   const root = await createRootWithSettings(home, {
-    'dsh-client-info': { serverUrl: `http://127.0.0.1:${port}`, token: TOKEN, heartbeatInterval: 10 },
+    'dsh-client-info': { serverUrl: `http://127.0.0.1:${port}`, ...mockOidc(port), heartbeatInterval: 10 },
   })
 
   try {
@@ -655,7 +690,7 @@ test('settings 中 enabled=false 可在运行时停止上报', async () => {
   const { requests, server, port } = await startMockServer()
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-client-info-off-'))
   const root = await createRootWithSettings(home, {
-    'dsh-client-info': { serverUrl: `http://127.0.0.1:${port}`, token: TOKEN, heartbeatInterval: 10 },
+    'dsh-client-info': { serverUrl: `http://127.0.0.1:${port}`, ...mockOidc(port), heartbeatInterval: 10 },
   })
 
   try {
@@ -708,7 +743,7 @@ test('window 模式：打开页面窗口触发 LOGIN，关闭页面触发 CLOSE�
     doc: {
       'dsh-client-info': {
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         sessionScope: 'window',
         windowGraceSec: 1,
       },
@@ -758,7 +793,7 @@ test('window 模式：刷新页面（关闭后 1 秒内重开）不误判离线�
     doc: {
       'dsh-client-info': {
         serverUrl: `http://127.0.0.1:${port}`,
-        token: TOKEN,
+        ...mockOidc(port),
         sessionScope: 'window',
         windowGraceSec: 2,
       },

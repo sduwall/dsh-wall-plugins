@@ -13,7 +13,7 @@ Each plugin is released independently; security fixes are provided only for the 
 
 ## Logs and Credentials
 
-The plugins in this repository read and write reporting endpoints, shared tokens, SMTP and group-bot credentials:
+The plugins in this repository read and write reporting endpoints, OIDC access/refresh tokens, SMTP and group-bot credentials:
 
 - Redact tokens, passwords, webhook URLs, MAC addresses, internal IPs and real recipients before filing an issue.
 - Do not commit `settings.yaml`, `.env`, or actual configuration under profile directories. The root `.gitignore` ignores the `.env` family.

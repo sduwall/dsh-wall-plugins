@@ -35,6 +35,7 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
+    "README.zh.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
@@ -47,7 +48,6 @@
     },
     "client": {
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
         "@deepseek-ai/dsh-client-ui-settings"
       ],
       "platform": "web"
@@ -81,6 +81,6 @@
     "@deepseek-ai/dsh-settings": "0.2.2-rc.5"
   },
   "scripts": {
-    "test": "node tests/report-client.test.mjs && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs && node tests/desk-coexist.test.mjs && node tests/client-bundle.test.mjs && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs"
+    "test": "node tests/report-client.test.mjs && node tests/oidc-client.test.mjs && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs && node tests/desk-coexist.test.mjs && node tests/client-bundle.test.mjs && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs"
   }
 }

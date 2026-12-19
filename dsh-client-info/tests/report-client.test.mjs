@@ -254,7 +254,7 @@ test('resolveClientId：探测不到 MAC 时生成兜底 MAC 并跨调用复用'
   }
 })
 
-test('ReportClient：ready 依赖 serverUrl 与共享 token', () => {
+test('ReportClient：ready 依赖 serverUrl 与 Bearer 令牌来源', () => {
   const loginTime = new Date()
   assert.equal(new ReportClient({ serverUrl: '', token: 't', loginTime }).ready, false)
   assert.equal(new ReportClient({ serverUrl: 'http://x', token: '', loginTime }).ready, false)
@@ -276,7 +276,7 @@ test('ReportClient：使用 Authorization Bearer 而非 X-Api-Key（后端唯一
   try {
     const client = new ReportClient({
       serverUrl: 'http://localhost:8080',
-      token: 'dsh-manager-token-2026',
+      token: 'fixed-access-token',
       identity: { clientId: MAC, apiKey: 'ak-audit', clientVersion: '1.0.0', userIp: '127.0.0.1' },
       loginTime: LOGIN_TIME,
       logger: { warn: () => {}, info: () => {} },
@@ -284,7 +284,7 @@ test('ReportClient：使用 Authorization Bearer 而非 X-Api-Key（后端唯一
     assert.equal(await client.send('LOGIN'), true)
     assert.equal(calls.length, 1)
     assert.equal(calls[0].url, `http://localhost:8080${REPORT_PATH}`)
-    assert.equal(calls[0].init.headers.Authorization, 'Bearer dsh-manager-token-2026')
+    assert.equal(calls[0].init.headers.Authorization, 'Bearer fixed-access-token')
     assert.equal('X-Api-Key' in calls[0].init.headers, false, '后端不认 X-Api-Key 头')
     // apiKey 应作为请求体审计字段
     const body = JSON.parse(calls[0].init.body)
@@ -317,7 +317,7 @@ test('ReportClient：40001/40101 不重试，并给出可执行的排查提示',
     assert.equal(await client.send('LOGIN'), false)
     assert.equal(calls, 1, `code=${code} 不应重试`)
     if (code === ERROR_CODE.AUTH_FAILED) {
-      assert.equal(warnings.some((m) => m.includes('security.auth.token')), true)
+      assert.equal(warnings.some((m) => m.includes('OIDC')), true)
     }
     if (code === ERROR_CODE.PARAM_INVALID) {
       assert.equal(warnings.some((m) => m.includes('MAC')), true)

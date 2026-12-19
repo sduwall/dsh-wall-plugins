@@ -1,12 +1,12 @@
 # dsh-client-info Bundle 配置入口
 # 安装本 bundle 后，以下插件条目会合并进 profile 的插件列表。
 #
-# 出厂默认是「惰性」的：serverUrl / token 留空时插件正常加载，但只打印一条
+# 出厂默认是「惰性」的：serverUrl / OIDC 凭据留空时插件正常加载，但只打印一条
 # WARN 并跳过全部上报，不会把 DSH 的启动或关闭挂在一个不存在的服务端上。
 #
-# 鉴权（dsh-manager 后端 TokenAuthProvider）：
-#   请求头 Authorization: Bearer <token>，token 为所有客户端共用的固定值，
-#   须与后端 security.auth.token 一致（默认 dsh-manager-token-2026）。
+# 鉴权（dsh-manager 后端 OidcTokenVerifier，RS256/JWKS 验签）：
+#   请求头 Authorization: Bearer <access_token>，由插件按 oidc 段配置口令直登
+#   换取，refresh_token 轮换；不再使用静态共享 token。
 #   apiKey 不是鉴权凭据，只是请求体里的审计字段，可留空。
 #
 # 部署时在 profile 的 cordis.patch.yml 里覆盖 id: dsh-client-info 的 config，
@@ -17,7 +17,11 @@
 #     config:
 #       enabled: true
 #       serverUrl: http://your-dsh-manager:8080
-#       token: dsh-manager-token-2026   # 后端 security.auth.token
+#       oidc:
+#         issuer: http://127.0.0.1:9000
+#         clientId: wall-harness-desk
+#         username: deskuser
+#         password: '********'
 #       apiKey: ak-prod-001             # 可选，仅审计
 #       userId: u1001
 #       userName: zhangsan
@@ -44,11 +48,15 @@
 #         im: { to: [] }
 - insert:
     - id: dsh-client-info
-      name: dsh-client-info
+      name: '@sduwall/dsh-client-info'
       config:
         enabled: true
         serverUrl: ''             # 必填才会上报；留空则整体跳过
-        token: ''                 # 共享鉴权 Token；留空则整体跳过
+        oidc:                     # OIDC 鉴权；凭据留空则整体跳过
+          issuer: http://127.0.0.1:9000
+          clientId: wall-harness-desk
+          username: ''
+          password: ''
         apiKey: ''                # 仅落库审计，不参与鉴权，可留空
         # clientId: ''            # 留空自动探测本机网卡 MAC（后端要求 clientId 必须是 MAC）
         # userId: ''

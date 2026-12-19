@@ -16,20 +16,20 @@ DSH（DeepSeek Harness）插件：在客户端会话生命周期内将客户端�
 
 ## 服务端契约
 
-对接 `dsh-manager-backend`，以其源码为准（`ReportController` / `ReportRequest` / `TokenAuthProvider`）：
+对接 `dsh-manager-backend`，以其源码为准（`ReportController` / `ReportRequest` / `OidcTokenVerifier`）：
 
 ```
 POST /api/v1/client/session/report
 Content-Type: application/json;charset=UTF-8
-Authorization: Bearer <共享 token>
+Authorization: Bearer <OIDC access_token>
 ```
 
 三条**必须遵守**的硬约束，违反会被后端直接拒绝：
 
-1. **鉴权是共享 Token**，走 `Authorization: Bearer <token>`，须与后端 `security.auth.token`
-   一致（默认 `dsh-manager-token-2026`）。不匹配返回 `40101`。
-   后端也提供 `POST /api/v1/auth/login`（用户名密码换取同一个 token），但 token 是固定静态值，
-   本插件直接配置即可，无需登录换取。
+1. **鉴权走 OIDC access_token**，请求头 `Authorization: Bearer <access_token>`，由后端
+   `OidcTokenVerifier` 校验（RS256 + JWKS 验签，校验 `iss`/`aud`/`exp`/`sub`），没有静态共享 token。
+   CLI/无界面场景下，插件走口令直登（`/password_login` + PKCE）换取令牌，再用 `refresh_token` 轮换；
+   账号口令不落盘，仅在磁盘保存 refresh_token。令牌缺失/过期/验签不通过返回 `40101`。
 2. **`clientId` 必须是硬件 MAC 地址**（后端 `MacUtils`），接受
    `AA:BB:CC:DD:EE:FF` / `AA-BB-CC-DD-EE-FF` / `AABBCCDDEEFF` 三种格式。
    其他形态（例如 UUID）一律 `40001`。
@@ -41,7 +41,7 @@ Authorization: Bearer <共享 token>
 | --- | --- | --- |
 | `0` | 成功 | 正常 |
 | `40001` | 参数校验失败 | **不重试**，WARN 并提示检查 MAC / userIp / clientVersion |
-| `40101` | 鉴权失败 | **不重试**，WARN 并提示核对 `security.auth.token` |
+| `40101` | 鉴权失败 | **不重试**，WARN 并提示核对 OIDC `issuer`/`clientId`/`username`/`password`，或令牌已过期/刷新失败 |
 | `40401` | 会话不存在 | 自动补发一次 `LOGIN` 重建会话后重试本次上报 |
 | `40402` | 模型不存在 | 与上报链路无关（模型管理接口），仅收录于常量表 |
 | `50001` | 服务端内部错误 | 指数退避重试（默认 3 次） |
@@ -148,14 +148,18 @@ LOGIN 刻意**不**被 `apply` await：`apply` 的返回值决定 Cordis fiber �
 ## 运行时可配置（推荐方式）
 
 插件通过 DSH 的 `settings` 服务注册了 `dsh-client-info` 命名空间，因此
-**`serverUrl` / `token` 等全部配置项都可以在运行时修改并立即生效，无需重启 DSH**。
+**`serverUrl` / OIDC 凭据等全部配置项都可以在运行时修改并立即生效，无需重启 DSH**。
 
 编辑 `$DSH_HOME/settings.yaml`（默认 `~/.dsh/settings.yaml`）：
 
 ```yaml
 dsh-client-info:
   serverUrl: http://your-dsh-manager:8080
-  token: dsh-manager-token-2026   # 后端 security.auth.token
+  oidc:
+    issuer: http://127.0.0.1:9000
+    clientId: wall-harness-desk
+    username: deskuser
+    password: '********'
   userName: zhangsan
   department: 研发中心
   heartbeatInterval: 300
@@ -163,7 +167,7 @@ dsh-client-info:
 
 保存后 `dsh-settings-file` 会监听文档变更并热发布，插件随即按新配置生效：
 
-- **改动 `enabled` / `serverUrl` / `token` / `clientId` / `heartbeatInterval`**：
+- **改动 `enabled` / `serverUrl` / `oidc` / `clientId` / `heartbeatInterval`**：
   这些字段决定会话身份与节奏，插件会**先 CLOSE 旧会话再 LOGIN 新会话**，
   保证服务端不会残留一条永远在线的旧记录。
 - **改动其他字段**（用户信息、`requestTimeout`、`maxAttempts`、`retryBaseDelay`、
@@ -191,9 +195,9 @@ dsh-client-info:
 - 路由前缀 `/api/dsh-client-info`（`describe` / `mutate` / `probe` / `notify-test`，以及
   `window` 模式下感知页面窗口存活的 SSE 长连接 `GET /presence`），
   只接受本机回环来源（`127.0.0.1` / `::1`），绑定 `0.0.0.0` 的部署下
-  token 也不会暴露给局域网。
-- **凭据永不出网**：`token` / `apiKey` 走 `role('secret')`，`describe`
-  只返回「已配置 / 未配置」，原文只在宿主进程内用于上报。
+  凭据也不会暴露给局域网。
+- **凭据永不出网**：`oidc.password` / `apiKey` 走 `role('secret')`，`describe`
+  只返回「已配置 / 未配置」，原文只在宿主进程内用于上报；磁盘仅保存 OIDC refresh_token，绝不保存账号口令。
 - 写入按字段 `set` / `unset`，带 `revision` 乐观锁，编辑文件与界面并发修改
   不会被互相覆盖；校验失败与修订冲突返回 `ok:false`，界面保留草稿供修正。
 - 「测试连接」用**已保存**的配置由宿主发起一次真实 `LOGIN`，把后端业务码
@@ -201,7 +205,7 @@ dsh-client-info:
 - 「已覆盖」徽标表示该字段来自用户层覆盖而非部署默认值；清空文本框并保存
   即 `unset`，回落到部署层。
 
-保存后与 `settings.yaml` 走同一条热生效路径：改 `serverUrl` / `token` 等
+保存后与 `settings.yaml` 走同一条热生效路径：改 `serverUrl` / `oidc` 等
 会话关键字段会先 `CLOSE` 再 `LOGIN`，改用户信息则就地热更新，不制造新会话。
 
 > 限制：配置界面依赖本机浏览器访问 DSH 的 Web 服务（loopback 校验）。
@@ -268,7 +272,7 @@ dsh-client-info  ──ctx.dshWallNotifier.sendMail──▶  dsh-wall-notifier 
 | `login` | LOGIN 上报成功（会话建立） | 开 |
 | `heartbeat` | HEARTBEAT 上报成功 | **关**（5 分钟一封会刷屏） |
 | `close` | CLOSE 上报成功（DSH 正常关闭 / 插件重载 / `window` 模式下关闭页面窗口） | 开 |
-| `failure` | 任意上报失败（含 `serverUrl`/`token` 未配置） | 开 |
+| `failure` | 任意上报失败（含 `serverUrl`/OIDC 凭据未配置） | 开 |
 
 ### 开关与限流
 
@@ -312,7 +316,7 @@ dsh plugin --profile <profile> add ./dsh-client-info
 `dsh plugin` 会转发给 pnpm，并在安装成功后自动把声明了 `dsh.bundle` 的依赖追加进
 `dsh.profile.bundles` 层列表。
 
-出厂默认 `serverUrl` / `token` 为空，此时插件正常加载但只打印一条 WARN 并跳过全部上报，
+出厂默认 `serverUrl` / OIDC 凭据为空，此时插件正常加载但只打印一条 WARN 并跳过全部上报，
 因此安装本身不会产生任何对外请求，也不会拖慢启动。
 
 ### 依赖版本兼容性（已真机验证）
@@ -349,7 +353,10 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 | --- | --- | --- |
 | `enabled` | `true` | 总开关 |
 | `serverUrl` | `''` | 服务端地址（不含路径），如 `http://localhost:8080`；**留空则整体跳过上报** |
-| `token` | `''` | 共享鉴权 Token，请求头 `Authorization: Bearer <token>`，须与后端 `security.auth.token` 一致；**留空则整体跳过上报** |
+| `oidc.issuer` | `http://127.0.0.1:9000` | OIDC IdP 签发方；从 `<issuer>/.well-known/openid-configuration` 拉取发现文档 |
+| `oidc.clientId` | `wall-harness-desk` | 已注册的公开客户端 ID（PKCE 公开客户端，无 secret） |
+| `oidc.username` | `''` | 口令直登所用账号（CLI/无界面登录）；**留空则整体跳过上报** |
+| `oidc.password` | `''` | 账号口令（`role('secret')`，不落盘；磁盘仅保存 refresh_token） |
 | `apiKey` | `''` | 上报携带的 API Key，**仅落库审计、不参与鉴权**，可留空 |
 | `clientId` | `''` | 客户端唯一标识，**必须是 MAC 地址**；留空自动探测本机网卡 MAC |
 | `userId` / `userName` / `department` / `tenantId` | `''` | 用户/组织信息（上报携带） |
@@ -380,7 +387,11 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
   config:
     enabled: true
     serverUrl: http://your-dsh-manager:8080
-    token: dsh-manager-token-2026   # 后端 security.auth.token
+    oidc:
+      issuer: http://127.0.0.1:9000
+      clientId: wall-harness-desk
+      username: deskuser
+      password: '********'
     apiKey: ak-prod-001             # 可选，仅审计
     userId: u1001
     userName: zhangsan
@@ -414,8 +425,9 @@ DSH_CHECK_ENV_DIR=/path/to/dsh-check-env node scripts/verify-dsh-env.mjs
 ```bash
 pnpm test
 # 等价于
-node tests/report-client.test.mjs && node tests/notify.test.mjs \
-  && node tests/settings-bridge.test.mjs && node tests/client-bundle.test.mjs \
+node tests/report-client.test.mjs && node tests/oidc-client.test.mjs \
+  && node tests/notify.test.mjs && node tests/settings-bridge.test.mjs \
+  && node tests/desk-coexist.test.mjs && node tests/client-bundle.test.mjs \
   && node tests/client-render.test.mjs && node tests/lifecycle.smoke.mjs
 ```
 
@@ -444,8 +456,8 @@ node tests/report-client.test.mjs && node tests/notify.test.mjs \
   同类事件冷却、通道选择、收件人留空时省略 `to`、发送实现抛异常只降级为 WARN。
   刻意覆盖「不发」的分支：刷屏比漏报更让人反感，而「不发时状态也要推进」
   是阈值与冷却能生效的前提。
-- **生命周期冒烟测试**（含通知集成）：在**真实 Cordis 上下文**中驱动插件，mock 服务端复刻后端的
-  Bearer 鉴权、MAC 校验与各类型必填校验。刻意不使用手写 mock `ctx`——mock 会凭空提供
+- **生命周期冒烟测试**（含通知集成）：在**真实 Cordis 上下文**中驱动插件，mock OIDC IdP（发现文档 / 口令直登 / 令牌兑换）与 mock 服务端复刻后端的
+  Bearer 校验、MAC 校验与各类型必填校验。刻意不使用手写 mock `ctx`——mock 会凭空提供
   `ctx.baseDir`、`ctx.setInterval` 等 DSH 并不暴露的属性，从而掩盖「插件在真实运行时
   直接加载失败」这类致命缺陷。其中一条用例专门断言服务端不可达时激活耗时不被拖慢。
   通知部分 `provide` 一个假的 `dshWallNotifier` 服务，验证**插件间服务通道**接对了——
@@ -462,6 +474,7 @@ dsh-client-info/
 ├── src/
 │   ├── index.js          # Cordis 插件入口：Config Schema + LOGIN/HEARTBEAT/CLOSE 生命周期 + 事件通知接线
 │   ├── report-client.js  # 上报核心：payload 构建/截断、重试与自愈、MAC 与 IP 探测、时间格式化
+│   ├── oidc-client.js   # OIDC 会话：发现文档、口令直登/PKCE、令牌兑换与 refresh_token 轮换、凭据落盘（仅 refresh_token）
 │   ├── notifier.js       # 事件通知：开关/阈值/冷却判定、通知正文渲染、调用 dshWallNotifier 服务
 │   ├── presence.js       # 窗口在线追踪：SSE 连接引用计数 + 宽限期（纯逻辑，可单测）
 │   └── settings-bridge.js# 回环配置桥路由：describe / mutate / probe / notify-test / presence(SSE)，凭据脱敏与来源校验

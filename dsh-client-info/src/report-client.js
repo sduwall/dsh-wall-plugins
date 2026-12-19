@@ -298,8 +298,10 @@ function sleep(ms) {
 /**
  * 客户端信息上报器：封装与 dsh-manager 后端的上报交互。
  *
- * 鉴权用共享 Token（请求头 `Authorization: Bearer <token>`，见后端 TokenAuthProvider）；
- * `apiKey` 只是请求体里的审计字段，不参与鉴权。
+ * 鉴权用 OIDC access_token（请求头 `Authorization: Bearer <access_token>`，由后端
+ * OidcTokenVerifier 以 RS256 + JWKS 验签）；`apiKey` 只是请求体里的审计字段，
+ * 不参与鉴权。token 由 `tokenProvider` 异步提供（OIDC 会话负责直登/刷新）；
+ * 也可直接传入固定 `token`（便于联调与单测注入一个已签发的 access_token）。
  *
  * 纯 Node 实现，不依赖 Cordis，便于单元测试。
  */
@@ -307,7 +309,8 @@ export class ReportClient {
   /**
    * @param {object} options
    * @param {string} options.serverUrl 服务端地址（不含路径，如 http://localhost:8080）
-   * @param {string} options.token 共享鉴权 Token（`Authorization: Bearer <token>`）
+   * @param {string} [options.token] 固定 Bearer（联调/单测注入已签发 access_token；生产走 tokenProvider）
+   * @param {() => Promise<string|null>} [options.tokenProvider] 异步提供 access_token 的函数
    * @param {object} options.identity 会话身份（clientId/apiKey/userId/userName/department/tenantId/clientVersion/userIp）
    * @param {Date} options.loginTime 登录时间（会话唯一标识，会话期内不可变）
    * @param {object} [options.logger] 日志对象（缺省用 console）
@@ -318,6 +321,7 @@ export class ReportClient {
   constructor({
     serverUrl,
     token,
+    tokenProvider,
     identity = {},
     loginTime,
     logger = console,
@@ -328,6 +332,7 @@ export class ReportClient {
     // 容错：serverUrl 末尾斜杠会让路径拼成 //api/...
     this.serverUrl = typeof serverUrl === 'string' ? serverUrl.replace(/\/+$/, '') : serverUrl
     this.token = token
+    this.tokenProvider = tokenProvider
     this.identity = identity
     this.loginTime = loginTime
     this.logger = logger
@@ -338,9 +343,15 @@ export class ReportClient {
     this.sessionEstablished = false
   }
 
-  /** 是否具备上报条件（serverUrl 与共享 token 均已配置） */
+  /** 解析本次请求要带的 Bearer token：优先异步 provider，其次固定 token；取不到返回 null */
+  async resolveToken() {
+    if (this.tokenProvider) return this.tokenProvider()
+    return this.token || null
+  }
+
+  /** 是否具备上报条件（serverUrl 与 token 来源均已配置） */
   get ready() {
-    return Boolean(this.serverUrl && this.token)
+    return Boolean(this.serverUrl && (this.token || this.tokenProvider))
   }
 
   /** 上报接口完整 URL */
@@ -362,6 +373,10 @@ export class ReportClient {
       ...extra,
       loginTime: this.loginTime,
     })
+    const token = await this.resolveToken()
+    if (!token) {
+      return { ok: false, retriable: false, message: '未获取到 OIDC access_token（未配置凭据或登录失败）' }
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.requestTimeout)
     try {
@@ -369,8 +384,8 @@ export class ReportClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json;charset=UTF-8',
-          // 后端唯一鉴权方式：共享 Token（TokenAuthProvider）
-          Authorization: `Bearer ${this.token}`,
+          // 后端唯一鉴权方式：OIDC access_token（OidcTokenVerifier RS256/JWKS 验签）
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
         signal: controller.signal,
@@ -431,7 +446,7 @@ export class ReportClient {
    */
   async sendDetailed(reportType, extra = {}) {
     if (!this.ready) {
-      const message = 'serverUrl/token 未配置，跳过上报'
+      const message = 'serverUrl/OIDC 凭据未配置，跳过上报'
       this.logger.warn?.(`[dsh-client-info] ${message}`)
       return { ok: false, message, attempts: 0 }
     }
@@ -465,7 +480,7 @@ export class ReportClient {
       if (!result.retriable) {
         this.logger.warn?.(`[dsh-client-info] ${reportType} 上报失败（不重试）：${result.message}`)
         if (result.code === ERROR_CODE.AUTH_FAILED) {
-          this.logger.warn?.('[dsh-client-info] 请检查 token 是否与后端 security.auth.token 一致')
+          this.logger.warn?.('[dsh-client-info] OIDC 鉴权失败：请检查 issuer/clientId/username/password 是否正确，或 access_token 是否过期且 refresh 失效')
         }
         if (result.code === ERROR_CODE.PARAM_INVALID) {
           this.logger.warn?.(

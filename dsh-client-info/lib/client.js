@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-client-info',
+  id: '@sduwall/dsh-client-info',
   factory: (require) => {
     var module = { exports: {} }
     var exports = module.exports
@@ -37,13 +37,36 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 文本输入框字段定义（顺序即渲染顺序） */
+    /** 文本输入框字段定义（顺序即渲染顺序）。
+     *  `group: 'oidc'` 的字段读写配置里的嵌套 `oidc` 段（点分路径），
+     *  其余为顶层扁平字段。 */
     const TEXT_FIELDS = [
       {
         key: 'serverUrl',
         label: '服务端地址',
         placeholder: 'http://dsh-manager:8080',
         hint: 'dsh-manager 后端地址，不含 /api/v1/... 路径',
+      },
+      {
+        key: 'oidc.issuer',
+        group: 'oidc',
+        label: 'OIDC 签发方（issuer）',
+        placeholder: 'http://127.0.0.1:9000',
+        hint: 'OIDC IdP 地址，从其 /.well-known/openid-configuration 拉取发现文档',
+      },
+      {
+        key: 'oidc.clientId',
+        group: 'oidc',
+        label: 'OIDC 客户端 ID',
+        placeholder: 'wall-harness-desk',
+        hint: '已注册的公开客户端 ID（PKCE 公开客户端，无 secret）',
+      },
+      {
+        key: 'oidc.username',
+        group: 'oidc',
+        label: 'OIDC 登录账号',
+        placeholder: '选填',
+        hint: '命令行 / 无界面场景下用于口令直登换取令牌；留空则不上报',
       },
       {
         key: 'clientId',
@@ -72,12 +95,14 @@ window.__ModuleLoader__.load({
       { key: 'windowGraceSec', label: '窗口宽限期（秒）', min: 1, max: 600, hint: 'window 模式下，最后一个页面关闭后等多久才判定下线（防止刷新页面造成误报）' },
     ]
 
-    /** 凭据字段：secret，永不回传原文，只显示「已配置 / 未配置」 */
+    /** 凭据字段：secret，永不回传原文，只显示「已配置 / 未配置」。
+     *  `group: 'oidc'` 的字段属于嵌套 `oidc` 段。 */
     const SECRET_FIELDS = [
       {
-        key: 'token',
-        label: '鉴权 Token',
-        hint: '对应后端 security.auth.token，以 Authorization: Bearer 发送。留空保存表示不修改已存值。',
+        key: 'oidc.password',
+        group: 'oidc',
+        label: 'OIDC 登录密码',
+        hint: '口令直登所用密码，永不落盘，磁盘仅保存 refresh_token。留空保存表示不修改已存值。',
       },
       {
         key: 'apiKey',
@@ -465,12 +490,16 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 判断 secrets 列表中某字段是否已配置 */
+    /** secrets 条目路径归一为点分串：嵌套字段 path 为数组（如 ['oidc','password']），
+     *  兼容旧夹具的扁平 `key` 字段。 */
+    function secretPath(item) {
+      const path = item?.path
+      return Array.isArray(path) ? path.join('.') : (path ?? item?.key)
+    }
+
+    /** 判断 secrets 列表中某字段（点分 key，如 `oidc.password`）是否已配置 */
     function isSecretSet(secrets, key) {
-      const hit = (secrets ?? []).find((item) => {
-        const path = item?.path
-        return Array.isArray(path) ? path.length === 1 && path[0] === key : path === key
-      })
+      const hit = (secrets ?? []).find((item) => secretPath(item) === key)
       return hit?.set === true
     }
 
@@ -529,22 +558,36 @@ window.__ModuleLoader__.load({
       }
 
       const effective = state.value
-      const readDraft = (key) => (key in drafts ? drafts[key] : (effective[key] ?? ''))
+      /** 嵌套 oidc 段的点分路径前缀 */
+      const OIDC_PREFIX = 'oidc.'
+      const readDraft = (key) => {
+        if (key in drafts) return drafts[key]
+        if (key.startsWith(OIDC_PREFIX)) {
+          return readPath(effective.oidc ?? {}, key.slice(OIDC_PREFIX.length)) ?? ''
+        }
+        return effective[key] ?? ''
+      }
       const setDraft = (key, value) => {
         setNotice(undefined)
         setDrafts((prev) => ({ ...prev, [key]: value }))
       }
       const dirty = Object.keys(drafts).length > 0
 
-      /** 保存：只提交真正改动过的字段 */
+      /** 保存：只提交真正改动过的字段。
+       *  配置桥只接受单级字段路径，oidc 段作为整块对象整体写回（与 notify 同款）。 */
       const save = async () => {
         setSaving(true)
         setNotice(undefined)
         const ops = []
+        const oidcDrafts = []
         for (const [key, raw] of Object.entries(drafts)) {
+          if (key.startsWith(OIDC_PREFIX)) {
+            oidcDrafts.push([key, raw])
+            continue
+          }
           const isSecret = SECRET_FIELDS.some((field) => field.key === key)
           const isNumber = NUMBER_FIELDS.some((field) => field.key === key)
-          // 凭据留空表示「不修改」，不能写空串把已存 token 清掉
+          // 凭据留空表示「不修改」，不能写空串把已存密码清掉
           if (isSecret && raw === '') continue
           if (isNumber) {
             if (raw === '') {
@@ -563,6 +606,20 @@ window.__ModuleLoader__.load({
           // 文本字段清空 → 移除覆盖，回落到部署默认值
           if (raw === '') ops.push({ op: 'unset', path: [key] })
           else ops.push({ op: 'set', path: [key], value: raw })
+        }
+        if (oidcDrafts.length > 0) {
+          const nextOidc = JSON.parse(JSON.stringify(effective.oidc ?? {}))
+          let touched = false
+          for (const [key, raw] of oidcDrafts) {
+            const sub = key.slice(OIDC_PREFIX.length)
+            const isSecret = sub === 'password'
+            // 密码留空保持不变，不覆盖已存值
+            if (isSecret && raw === '') continue
+            if (raw === '') delete nextOidc[sub]
+            else nextOidc[sub] = raw
+            touched = true
+          }
+          if (touched) ops.push({ op: 'set', path: ['oidc'], value: nextOidc })
         }
         if (ops.length === 0) {
           setSaving(false)
@@ -630,8 +687,11 @@ window.__ModuleLoader__.load({
         await reload()
       }
 
-      const overriddenBadge = (key) =>
-        key in (state.user ?? {})
+      const overriddenBadge = (key) => {
+        const hit = key.startsWith(OIDC_PREFIX)
+          ? readPath(state.user?.oidc ?? {}, key.slice(OIDC_PREFIX.length)) !== undefined
+          : key in (state.user ?? {})
+        return hit
           ? h(
               'span',
               {
@@ -648,6 +708,7 @@ window.__ModuleLoader__.load({
               '已覆盖',
             )
           : undefined
+      }
 
       const readOnlyNotice = state.writable
         ? undefined
@@ -1047,7 +1108,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { style: { ...hintStyle, marginTop: 16 } },
-          '「测试连接」使用已保存的配置，由宿主进程直接请求服务端，Token 不会离开本机。',
+          '「测试连接」使用已保存的配置，由宿主进程直接请求服务端，凭据不会离开本机。',
           '「已覆盖」表示该字段来自你的个人配置而非部署默认值；清空文本框并保存即可恢复默认。',
         ),
       )
